@@ -462,32 +462,33 @@ async function bcLotes() {
   const transito = pend.reduce((s, x) => s + x.monto, 0), atrasados = pend.filter(x => x.atrasado).length;
   const estado = x => x.estado === 'LIQUIDADO' ? '<span class="est APROBADO">Liquidado</span>'
     : x.estado === 'DIFERENCIA' ? `<span class="est RECHAZADO">Con diferencia</span><div class="det rojo">${x.cambio ? 'el lote cambió después de liquidarlo' : `abonó ${bs(Math.abs(x.diferencia))} ${x.diferencia < 0 ? 'menos' : 'más'} de lo esperado`}</div>`
-    : x.abierto ? '<span class="est EN_TRANSITO">Abierto (hoy)</span>'
+    : x.abierto ? '<span class="est EN_TRANSITO">Abierto (hoy)</span><div class="det">la caja sigue abierta</div>'
+    : x.cerradoHoy ? '<span class="est PENDIENTE">Cerrado · por liquidar</span><div class="det">caja del día cerrada</div>'
     : x.atrasado ? `<span class="est VENCIDO">Atrasado</span><div class="det rojo">${x.diasHabiles} días hábiles sin liquidar</div>` : `<span class="est PENDIENTE">Pendiente</span><div class="det">${x.diasHabiles} día${x.diasHabiles === 1 ? '' : 's'} hábil${x.diasHabiles === 1 ? '' : 'es'}</div>`;
   $('#bcCont').innerHTML = `<div class="panel"><div class="fila-form"><div class="segmento" id="loE">${[['PENDIENTE', 'Pendientes'], ['DIFERENCIA', 'Con diferencia'], ['LIQUIDADO', 'Liquidados'], ['', 'Todos']]
       .map(t => `<button data-e="${t[0]}" class="${f.estado === t[0] ? 'activo' : ''}">${t[1]}</button>`).join('')}</div><div class="espacio"></div>
       ${pend.length ? `<span>Pendiente de liquidar en ${esc(S.sede)}: <b>${bs(transito)}</b>${atrasados ? ` · <b class="rojo">${atrasados} atrasado${atrasados === 1 ? '' : 's'}</b>` : ''}</span>` : ''}</div>
-      <p class="det" style="margin:8px 0 0">Cada lote es lo cobrado en un terminal en un día. Cuando el banco lo abone, anota el monto: la comisión queda como gasto de la tienda (cuenta COMISION PDV).
+      <p class="det" style="margin:8px 0 0">Cada lote es el total del día cobrado por punto de venta en la tienda, sumando los terminales que abonan a la misma cuenta. Queda «Abierto» mientras la caja del día esté abierta y pasa a «Cerrado · por liquidar» al cerrarla. Cuando el banco lo abone, anota el monto: la comisión queda como gasto de la tienda (cuenta COMISION PDV).
         Si el abono no coincide con la comisión del punto (Configuración → Bancos y puntos de venta), el lote queda «con diferencia».</p></div>
-    ${!l.length ? vacio(f.estado === 'PENDIENTE' ? 'No hay lotes por liquidar.' : f.estado === 'DIFERENCIA' ? 'No hay lotes con diferencia.' : 'No hay lotes.', 'tarjeta') : `<div class="panel tabla-cont"><table><thead><tr><th>Día</th><th>Terminal</th><th>Cuenta</th><th class="num">Cobros</th><th class="num">Cobrado Bs</th><th class="num">Esperado Bs</th><th class="num">Liquidado Bs</th><th class="num">Comisión</th><th class="num">Diferencia</th><th>Estado</th><th></th></tr></thead><tbody>
-      ${l.map((x, n) => `<tr><td>${esc(diaDMA(x.fecha))}</td><td class="mono"><b>${esc(x.terminal || '(sin terminal)')}</b></td><td>${esc(x.cuenta) || '<span class="det">sin cuenta</span>'}</td><td class="num">${x.n}</td><td class="num"><b>${usd(x.monto)}</b></td>
+    ${!l.length ? vacio(f.estado === 'PENDIENTE' ? 'No hay lotes por liquidar.' : f.estado === 'DIFERENCIA' ? 'No hay lotes con diferencia.' : 'No hay lotes.', 'tarjeta') : `<div class="panel tabla-cont"><table><thead><tr><th>Día</th><th>Terminales</th><th>Cuenta</th><th class="num">Cobros</th><th class="num">Cobrado Bs</th><th class="num">Esperado Bs</th><th class="num">Liquidado Bs</th><th class="num">Comisión</th><th class="num">Diferencia</th><th>Estado</th><th></th></tr></thead><tbody>
+      ${l.map((x, n) => `<tr><td>${esc(diaDMA(x.fecha))}</td><td class="mono"><b>${esc(x.terminal || '(sin terminal)')}</b>${(x.terminales || []).length > 1 ? `<div class="det">${x.terminales.length} terminales</div>` : ''}</td><td>${esc(x.cuenta) || '<span class="det">sin cuenta</span>'}</td><td class="num">${x.n}</td><td class="num"><b>${usd(x.monto)}</b></td>
         <td class="num">${usd(x.esperado)}<div class="det">${x.comisionPct ? 'comisión ' + usd(x.comisionPct) + ' %' : 'sin % de comisión'}</div></td>
         <td class="num">${x.liquidacion ? usd(x.liquidacion.liquidado) + `<div class="det">${esc(x.liquidacion.fecha)}${x.liquidacion.referencia ? ' · ' + esc(x.liquidacion.referencia) : ''}</div>` : ''}</td>
         <td class="num">${x.liquidacion ? usd(x.liquidacion.comision) + `<div class="det">${x.liquidacion.montoLote ? usd(x.liquidacion.comision / x.liquidacion.montoLote * 100) + ' %' : ''}</div>` : ''}</td>
         <td class="num ${x.diferencia < 0 ? 'rojo' : x.diferencia > 0 ? 'verde' : ''}">${x.cambio ? `<span class="rojo">${usd(x.monto - x.liquidacion.montoLote)}</span><div class="det">cobros nuevos</div>` : x.liquidacion && x.comisionPct ? usd(x.diferencia) : ''}</td>
         <td>${estado(x)}</td>
-        <td>${x.estado === 'PENDIENTE' ? `<button class="btn chico primario" data-liq="${n}">Liquidar</button>` : `<button class="btn chico" data-anl="${x.liquidacion.id}">Anular</button>`}</td></tr>`).join('')}</tbody></table></div>`}`;
+        <td>${x.estado === 'PENDIENTE' ? `<button class="btn chico primario" data-liq="${n}">Liquidar</button>` : `<button class="btn chico" data-anl="${(x.liquidacion.ids || [x.liquidacion.id]).join(',')}">Anular</button>`}</td></tr>`).join('')}</tbody></table></div>`}`;
   $$('#loE button').forEach(b => b.onclick = () => { f.estado = b.dataset.e; bcLotes(); });
   $$('[data-liq]').forEach(b => b.onclick = () => dialogoLiquidar(l[b.dataset.liq]));
   $$('[data-anl]').forEach(b => b.onclick = async () => {
     if (!confirm('¿Anular la liquidación? El lote vuelve a quedar pendiente y se anula el gasto de su comisión.')) return;
-    try { await conCarga(call('anularLiquidacion', Number(b.dataset.anl))); aviso('Liquidación anulada.', 'ok'); bcLotes(); } catch (e) { fallo(e); }
+    try { for (const id of b.dataset.anl.split(',')) await conCarga(call('anularLiquidacion', Number(id))); aviso('Liquidación anulada.', 'ok'); bcLotes(); } catch (e) { fallo(e); }
   });
 }
 
 function dialogoLiquidar(x) {
-  abrirModal(`<h2>Liquidar lote ${esc(x.terminal)}</h2><p class="sub">${esc(diaDMA(x.fecha))} · ${x.n} cobros · ${esc(x.cuenta || 'sin cuenta asociada')}</p>
-    ${x.abierto ? '<div class="nota alerta">Este lote es de hoy: todavía puede recibir cobros. Liquídalo cuando el banco lo abone.</div>' : ''}
+  abrirModal(`<h2>Liquidar puntos de venta del ${esc(diaDMA(x.fecha))}</h2><p class="sub">${esc(x.sede)} · ${esc(x.cuenta || 'sin cuenta asociada')} · terminales ${esc(x.terminal)} · ${x.n} cobros</p>
+    ${x.abierto ? '<div class="nota alerta">La caja de hoy sigue abierta: el lote todavía puede recibir cobros. Liquídalo cuando el banco abone el total del día.</div>' : ''}
     <form id="fLiq" class="grid2" style="margin-top:12px">
       <label>Monto del lote<input value="${bs(x.monto)}" readonly></label>
       <label>Abonado por el banco (Bs)<input name="liquidado" type="number" min="0.01" step="0.01" value="${x.esperado || x.monto}" required></label>
@@ -506,7 +507,7 @@ function dialogoLiquidar(x) {
   f.onsubmit = async e => {
     e.preventDefault();
     try {
-      const r = await conCarga(call('liquidarLote', { sede: x.sede, terminal: x.terminal, fecha: x.fecha, liquidado: Number(f.liquidado.value), fechaLiquidacion: f.fecha.value, referencia: f.referencia.value }));
+      const r = await conCarga(call('liquidarLote', { sede: x.sede, lote: x.lote, fecha: x.fecha, liquidado: Number(f.liquidado.value), fechaLiquidacion: f.fecha.value, referencia: f.referencia.value }));
       cerrarModal();
       aviso(`Lote liquidado. Comisión ${bs(r.comision)} (${usd(r.comisionPct)} %)${r.gasto ? ', registrada como gasto' : ''}.${r.conDiferencia ? ' Quedó con diferencia contra lo esperado.' : ''}`, r.conDiferencia ? 'alerta' : 'ok');
       bcLotes();

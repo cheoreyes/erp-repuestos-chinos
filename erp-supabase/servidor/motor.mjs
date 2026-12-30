@@ -307,6 +307,21 @@ function servicios(motor, ctx) {
       if (r.error && !o.muteHttpExceptions) throw new Error(r.error);
       return { getResponseCode: () => r.codigo, getContentText: () => r.texto, getHeaders: () => ({}) };
     } },
+    // E17: fotos de los artículos en Supabase Storage (carpeta pública). Subir y borrar los hace el motor (asíncrono) y repite la operación.
+    FotosApp: {
+      subir: (ruta, base64, tipo) => {
+        const clave = 'foto subir ' + String(ruta), r = ctx.hechos.get(clave);
+        if (!r) { ctx.pendientes.set(clave, { tipo: 'foto', op: 'subir', ruta: String(ruta), base64: String(base64 || ''), contentType: String(tipo || 'image/jpeg') }); throw new FaltaHoja('foto'); }
+        if (r.error) throw new Error(r.error);
+        return true;
+      },
+      borrar: ruta => {
+        const clave = 'foto borrar ' + String(ruta), r = ctx.hechos.get(clave);
+        if (!r) { ctx.pendientes.set(clave, { tipo: 'foto', op: 'borrar', ruta: String(ruta) }); throw new FaltaHoja('foto'); }
+        return !r.error;
+      },
+      url: ruta => motor.almacen.url(String(ruta)),
+    },
     DriveApp: { getFolderById: noDisponible('DriveApp'), getFoldersByName: noDisponible('DriveApp'), createFolder: noDisponible('DriveApp'), getFileById: noDisponible('DriveApp') },
     Drive: { Files: { create: noDisponible('Drive'), remove: noDisponible('Drive') } },
     DocumentApp: { openById: noDisponible('DocumentApp') },
@@ -320,7 +335,13 @@ function servicios(motor, ctx) {
     }),
   };
 }
-const NOMBRES_SERVICIOS = ['console', 'SpreadsheetApp', 'PropertiesService', 'CacheService', 'LockService', 'Utilities', 'Session', 'ScriptApp', 'UrlFetchApp', 'DriveApp', 'Drive', 'DocumentApp', 'HtmlService', 'Date'];
+const NOMBRES_SERVICIOS = ['console', 'SpreadsheetApp', 'PropertiesService', 'CacheService', 'LockService', 'Utilities', 'Session', 'ScriptApp', 'UrlFetchApp', 'FotosApp', 'DriveApp', 'Drive', 'DocumentApp', 'HtmlService', 'Date'];
+
+/** Fotos en memoria (pruebas y demo local). */
+export function almacenMemoria() {
+  const m = new Map();
+  return { mapa: m, subir: async (ruta, bytes, tipo) => { m.set(ruta, { bytes, tipo }); }, borrar: async ruta => { m.delete(ruta); }, url: ruta => '/fotos/' + ruta };
+}
 
 /* ───────────── Motor ───────────── */
 export class Motor {
@@ -329,8 +350,10 @@ export class Motor {
    * @param tipos   tipo de cada columna (tipos.json)
    * @param driver  { consulta(sql, params) → filas, transaccion(async (consulta) => …) }
    */
-  constructor({ fuente, tipos, driver, intentos = 200, extras = {}, parches = [] }) {
+  constructor({ fuente, tipos, driver, intentos = 200, extras = {}, parches = [], almacen = null }) {
     this.tipos = tipos; this.driver = driver; this.intentos = intentos;
+    // Fotos: en Supabase, Storage (lo da la Edge Function); en pruebas y en la demo local, en memoria (se sirven en /fotos/…).
+    this.almacen = almacen || almacenMemoria();
     this.extras = extras;   // servicios de Google que reemplazan a los simulados (solo pruebas)
     this.parches = parches; // código que se ejecuta después de cargar el ERP (solo pruebas)
     this.fabrica = new Function(...NOMBRES_SERVICIOS, fuente + '\n;return function (__s) { return eval(__s); };');
@@ -396,6 +419,13 @@ export class Motor {
         const texto = await r.text();
         return { codigo: r.status, texto, error: r.ok ? '' : 'Respuesta ' + r.status + ' de ' + a.url };
       } catch (e) { return { codigo: 0, texto: '', error: 'No se pudo consultar ' + a.url + ': ' + (e && e.message || e) }; }
+    }
+    if (a.tipo === 'foto') {
+      try {
+        if (a.op === 'subir') await this.almacen.subir(a.ruta, Uint8Array.from(atob(a.base64), c => c.charCodeAt(0)), a.contentType);
+        else await this.almacen.borrar(a.ruta);
+        return { error: '' };
+      } catch (e) { return { error: 'No se pudo ' + (a.op === 'subir' ? 'guardar' : 'borrar') + ' la foto: ' + (e && e.message || e) }; }
     }
     if (a.tipo === 'respaldo') {
       const f = new FechaVE(Date.now()), p = n => String(n).padStart(2, '0');

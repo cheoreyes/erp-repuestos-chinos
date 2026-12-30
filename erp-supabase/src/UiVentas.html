@@ -11,6 +11,19 @@ const ICO_METODO = { RETENCION: 'nota', SIN_NOTIFICAR: 'banco', EFECTIVO: 'bille
 const CAMPOS_PAGO = { CUENTA: ['cuenta', 'Enviado al Zelle'], REMITENTE: ['remitente', 'Nombre de quien envía'], REFERENCIA: ['referencia', 'Referencia'], BANCO: ['banco', 'Banco'],
   TERMINAL: ['terminal', 'Terminal (punto)'], PROVEEDOR: ['proveedor', 'Proveedor que recibe'] };
 const BANCOS = ['BNC', 'Banesco', 'Mercantil', 'Venezuela', 'Provincial', 'Bancamiga', 'Bancaribe', 'Exterior', 'Tesoro', 'Plaza', 'Sofitasa', 'Banplus'];
+/** E17: pago móvil y transferencia: «Banco que recibe», entre las cuentas de la empresa que reciben ese método en la zona de la tienda. */
+const BANCO_RECIBE = { PAGO_MOVIL: true, TRANSFERENCIA: true };
+function cuentasQueReciben(tipo, moneda) {
+  const zona = ((S.ini.sedes || []).find(s => s.codigo === S.sede) || {}).zona || '';
+  return (S.ini.cuentasEmpresa || []).filter(c => (c.recibe || []).includes(tipo) && (!c.zona || c.zona === zona) && (!moneda || c.moneda === moneda));
+}
+function selectBancoRecibe(p, m) {
+  if (!BANCO_RECIBE[m.tipo]) return '';
+  const cs = cuentasQueReciben(m.tipo, m.moneda);
+  if (!cs.length) return '';
+  if (!p.cuenta && cs.length === 1) p.cuenta = cs[0].nombre;
+  return `<label>Banco que recibe<select data-f="cuenta"><option value="">— ¿A cuál cuenta? —</option>${cs.map(c => `<option ${c.nombre === p.cuenta ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('')}</select></label>`;
+}
 const est = e => `<span class="est ${esc(e)}">${esc(ESTADO_NOTA[e] || e)}</span>`;
 const metodoDe = c => (S.ini.metodos || []).find(m => m.codigo === c) || { codigo: c, nombre: c, grupo: 'DIVISA', moneda: 'USD', tipo: '', pide: [] };
 /** Monto de un pago en $. tc: tasa a la que se toman los Bs (por defecto la BCV del día). */
@@ -29,6 +42,8 @@ function vendedorHtml(V) {
   const yo = (S.ses && S.ses.usuario || '').toUpperCase();
   return `<label class="vend">Vendedor<select id="pvVend">${l.map(x => `<option value="${esc(x.usuario)}" ${(V.vendedor || yo) === x.usuario ? 'selected' : ''}>${esc(x.nombre)}</option>`).join('')}</select></label>`;
 }
+/** Tipo de precio del pedido (E17): el que se eligió con clic en los totales, o el por defecto (Precio 2 salvo que Configuración diga P1). */
+const tipoPedido = V => V && (V.tipoPrecio === 'P1' || V.tipoPrecio === 'P2') ? V.tipoPrecio : (S.ini.precioDefecto === 'P1' ? 'P1' : 'P2');
 function ventaVacia() { return { items: [], descPct: 0, cliente: null, vehiculo: '', observacion: '', obsInterna: '', origen: null, autorizacion: null, autPrecio: null }; }
 
 /**
@@ -48,7 +63,15 @@ function calcVenta(V) {
     maxDesc = Math.max(maxDesc, 100 - (100 - d) * (100 - dg) / 100);
     return { it, f, lista, p1, p2, d, t1: r2(a), t2: r2(b), bajado: p1 < lista - 0.005, subido: p1 > lista + 0.005 };
   });
-  return { lineas, T1: r2(t1 * (1 - dg / 100)), T2: r2(t2 * (1 - dg / 100)), maxDesc: r2(maxDesc), dg, bajados: lineas.filter(l => l.bajado) };
+  let T1 = r2(t1 * (1 - dg / 100)), T2 = r2(t2 * (1 - dg / 100)), f1 = 1, f2 = 1;
+  // E17: REDONDEO_ENTERO: cada total sube al dólar entero siguiente; las líneas se ajustan en la misma proporción (igual que el servidor).
+  if (S.ini.redondeoEntero) {
+    const a1 = Math.ceil(T1 - 0.005), a2 = Math.ceil(T2 - 0.005);
+    f1 = T1 > 0 ? a1 / T1 : 1; f2 = T2 > 0 ? a2 / T2 : 1; T1 = a1; T2 = a2;
+    lineas.forEach(l => { l.t1 = r2(l.t1 * f1); l.t2 = r2(l.t2 * f2); l.u1 = l.p1 * f1; l.u2 = l.p2 * f2; });
+  }
+  lineas.forEach(l => { if (l.u1 === undefined) { l.u1 = l.p1; l.u2 = l.p2; } });
+  return { lineas, T1, T2, f1, f2, redondeado: f1 !== 1 || f2 !== 1, maxDesc: r2(maxDesc), dg, bajados: lineas.filter(l => l.bajado) };
 }
 
 /** Cobro a un solo precio: T es el total del precio elegido y tc la tasa a la que se toman los Bs. */
@@ -107,7 +130,7 @@ function pintarResultadosPos() {
   caja.innerHTML = res.map(f => {
     const id = val(f, 'ID'), disp = disponiblePos(id), ap = reservado(id, S.sede), cam = enCamino(id)[S.sede] || 0;
     return `<div class="prod ${disp > 0 ? '' : 'agotado'}" data-id="${id}">
-      <div style="min-width:0"><div class="linea">${etiquetaItem(f)}</div><div class="nombre">${esc(val(f, 'DESC'))}</div>
+      <div style="min-width:0"><div class="linea">${etiquetaItem(f)} ${botonFotos(id)}</div><div class="nombre">${esc(val(f, 'DESC'))}</div>
         <div class="linea">${esc(val(f, 'APL'))}${val(f, 'MED') ? ' · ' + esc(val(f, 'MED')) : ''}</div>
         <div class="stocks">${tiendas().map(t => { const s = stockDe(id, t); return `<span class="st ${s > 0 ? 'si' : ''} ${t === S.sede ? 'mia' : ''}">${esc(t)} ${s}</span>`; }).join('')}
           ${ap ? `<span class="st" style="color:var(--ambar)">${ap} apartadas</span>` : ''}${cam ? `<span class="transito">${cam} en camino</span>` : ''}</div></div>
@@ -207,16 +230,17 @@ function pintarPedido() {
         <label style="flex:1">Vehículo / placa<input id="pvVeh" list="lVeh" value="${esc(V.vehiculo)}" placeholder="Elige o escribe uno nuevo"><datalist id="lVeh">${(S.vehiculos || []).map(x => `<option>${esc(x)}</option>`).join('')}</datalist></label>
       <label class="obs" title="Dato interno: no sale impreso en la nota">Obs. interna (no sale en la nota)<input id="pvObsI" value="${esc(V.obsInterna || '')}" placeholder="Revendedor, taller, teléfono…"></label></div>
       <div class="tot-pos">
-        <div class="p1"><div class="t">Total a Precio 1 · divisas</div><div class="v">$ ${usd(c.T1)}</div><div class="det">${tasaDe('P1') ? 'Bs a ' + usd(tasaDe('P1')) + ' · ' + bs(c.T1 * tasaDe('P1')) : ''}</div></div>
-        <div class="p2"><div class="t">Total a Precio 2 · bolívares</div><div class="v">$ ${usd(c.T2)}</div><div class="det">${tasa() ? bs(c.T2 * tasa()) + ' · tasa BCV' : 'sin tasa'}</div></div>
+        <div class="p1 elegible ${tipoPedido(V) === 'P1' ? 'activo' : ''}" data-tped="P1" title="Clic: usar Precio 1 en el presupuesto, el pedido, la vista previa, el mensaje y el cobro"><div class="t">Total a Precio 1 · divisas${tipoPedido(V) === 'P1' ? ' ✓' : ''}${c.redondeado ? ' · redondeado' : ''}</div><div class="v">$ ${usd(c.T1)}</div><div class="det">${tasaDe('P1') ? 'Bs a ' + usd(tasaDe('P1')) + ' · ' + bs(c.T1 * tasaDe('P1')) : ''}</div></div>
+        <div class="p2 elegible ${tipoPedido(V) === 'P2' ? 'activo' : ''}" data-tped="P2" title="Clic: usar Precio 2 en el presupuesto, el pedido, la vista previa, el mensaje y el cobro"><div class="t">Total a Precio 2 · bolívares${tipoPedido(V) === 'P2' ? ' ✓' : ''}${c.redondeado ? ' · redondeado' : ''}</div><div class="v">$ ${usd(c.T2)}</div><div class="det">${tasa() ? bs(c.T2 * tasa()) + ' · tasa BCV' : 'sin tasa'}</div></div>
       </div>
       ${c.bajados.length && !puede('descuento_autorizar') ? `<div class="nota alerta" style="margin-bottom:8px">${ico('llave')} Bajaste el precio de ${c.bajados.length} artículo(s): pedirá la clave de un supervisor${V.autPrecio ? ` · <b>autorizado por ${esc(V.autPrecio.nombre)}</b>` : ''}.</div>` : ''}
       ${c.maxDesc > tope + 1e-9 ? `<div class="nota alerta" style="margin-bottom:8px">${ico('llave')} El descuento de ${usd(c.maxDesc, 1)} % supera tu tope (${tope} %): pedirá la clave de un supervisor${V.autorizacion && V.autorizacion.pct >= c.maxDesc ? ` · <b>autorizado por ${esc(V.autorizacion.nombre)}</b>` : ''}.</div>` : ''}
       <div class="acciones-pos"><button class="btn" id="pvPresu" title="Guardar como presupuesto (no aparta mercancía)">${ico('nota')} Presupuesto</button>
         <button class="btn" id="pvEsp" title="El cliente vuelve luego: aparta la mercancía">${ico('pausa')} En espera</button>
         <button class="btn" id="pvPrev" title="Vista previa de la nota (F8)">${ico('imprimir')} Vista previa</button>
-        <button class="btn primario cobrar" id="pvCobrar" title="F9" ${c.lineas.length ? '' : 'disabled'}><span>${ico('dolar')} ${puede('caja') ? 'Cobrar' : 'Enviar a caja'}</span><span>${c.lineas.length ? und + ' und · $ ' + usd(S.ini.precioDefecto === 'P1' ? c.T1 : c.T2) : ''}</span></button></div>
-      <div class="det atajos" style="margin-top:6px">F2 buscar · F4 cliente · F6 espera · F7 presupuesto · F8 vista previa · F9 cobrar</div>
+        <button class="btn" id="pvWa" title="Copia el pedido con el formato para WhatsApp" ${c.lineas.length ? '' : 'disabled'}>${ico('copiar')} Copiar para WhatsApp</button>
+        <button class="btn primario cobrar" id="pvCobrar" title="F9" ${c.lineas.length ? '' : 'disabled'}><span>${ico('dolar')} ${puede('caja') ? 'Cobrar' : 'Enviar a caja'}</span><span>${c.lineas.length ? und + ' und · $ ' + usd(tipoPedido(V) === 'P1' ? c.T1 : c.T2) : ''}</span></button></div>
+      <div class="det atajos" style="margin-top:6px">F2 buscar · F4 cliente · F6 espera · F7 presupuesto · F8 vista previa · F9 cobrar · C copia para WhatsApp (Ctrl+clic marca varios)</div>
     </div>`;
   const repintar = () => { pintarPedido(); pintarResultadosPos(); };
   $$('[data-menos]', caja).forEach(b => b.onclick = () => { const it = V.items[b.dataset.menos]; if (it.cantidad > 1) it.cantidad--; pintarPedido(); });
@@ -246,14 +270,20 @@ function pintarPedido() {
   });
   $$('[data-quitar]', caja).forEach(b => b.onclick = () => { V.items.splice(Number(b.dataset.quitar), 1); pintarPedido(); });
   if ($('#pvVaciar')) $('#pvVaciar').onclick = () => { S.venta = ventaVacia(); pintarClientePos(); repintar(); };
+  $$('[data-tped]', caja).forEach(b => b.onclick = () => { V.tipoPrecio = b.dataset.tped; pintarPedido(); });
   $('#pvDg').onchange = e => { V.descPct = Math.min(100, Math.max(0, Number(e.target.value) || 0)); pintarPedido(); };
   $('#pvVeh').oninput = e => { V.vehiculo = e.target.value; };
   cargarVehiculos();
   $('#pvObsI').oninput = e => { V.obsInterna = e.target.value; };
   $('#pvCobrar').onclick = () => puede('caja') ? accionPos('VENTA') : accionPos('ESPERA', { enviarCaja: true });
   if ($('#pvVend')) $('#pvVend').onchange = e => { V.vendedor = e.target.value; };
-  if ($('#pvPrev')) $('#pvPrev').onclick = () => preliminarVenta();
+  if ($('#pvPrev')) $('#pvPrev').onclick = () => preliminarVenta(tipoPedido(V));
   $('#pvEsp').onclick = () => accionPos('ESPERA');
+  $('#pvWa').onclick = () => {
+    const tp = tipoPedido(V), P1 = tp === 'P1';
+    copiarWhatsApp(textoWhatsApp(c.lineas.filter(l => l.f).map(l => ({ desc: val(l.f, 'DESC'), cantidad: l.it.cantidad, unit: (P1 ? l.u1 : l.u2) * (1 - l.d / 100), total: P1 ? l.t1 : l.t2 })),
+      tp, { total: P1 ? c.T1 : c.T2, descPct: c.dg }), c.lineas.length);
+  };
   $('#pvPresu').onclick = () => accionPos('PRESUPUESTO');
 }
 
@@ -326,7 +356,7 @@ function datosNota(tipo, extra) {
   const V = S.venta;
   return Object.assign({ sede: S.sede, tipo, clienteId: V.cliente ? V.cliente.id : '', vehiculo: V.vehiculo, observacion: V.observacion, obsInterna: V.obsInterna || '', descPct: V.descPct,
     items: V.items.map(i => ({ itemId: i.itemId, cantidad: i.cantidad, descPct: i.descPct, precio1: Number(i.precio1) > 0 ? Number(i.precio1) : '' })),
-    autorizacion: V.autorizacion ? V.autorizacion.ticket : '', autorizacionPrecio: V.autPrecio ? V.autPrecio.ticket : '', origenId: V.origen ? V.origen.id : '', vendedor: V.vendedor || '' }, extra || {});
+    autorizacion: V.autorizacion ? V.autorizacion.ticket : '', autorizacionPrecio: V.autPrecio ? V.autPrecio.ticket : '', origenId: V.origen ? V.origen.id : '', vendedor: V.vendedor || '', tipoPrecio: tipoPedido(V) }, extra || {});
 }
 function manejarErrorVenta(e) {
   if (/^TASAS\|/.test(e.message || '') && puede('tasa_editar')) { dialogoTasa(true); return fallo(e); }
@@ -449,7 +479,7 @@ function editorPagos(caja, pagos, alCambiar, tasaFn) {
           ${m.tipo === 'SALDO_FAVOR' ? '' : `<label class="lp-eq">o en ${m.moneda === 'BS' ? '$' : 'Bs'}<input type="number" min="0" step="0.01" data-eq value="${eqDe(p, m)}" title="Escribe aquí si prefieres: se convierte a ${usd(tcL(p))}"></label>`}</div>
         <div class="lp-extra">${m.tipo === 'RETENCION' ? `<label>Comprobante<select data-f="retEstado" data-repintar><option value="PENDIENTE" ${p.retEstado !== 'ENTREGADA' ? 'selected' : ''}>Pendiente por entregar</option><option value="ENTREGADA" ${p.retEstado === 'ENTREGADA' ? 'selected' : ''}>Entregado</option></select></label>
           ${p.retEstado === 'ENTREGADA' ? `<label>Nº comprobante (14 dígitos)<input data-f="comprobante" inputmode="numeric" maxlength="20" value="${esc(p.comprobante || '')}"></label><label>Fecha<input type="date" data-f="fechaComprobante" value="${esc(p.fechaComprobante || hoyISO())}"></label>` : ''}` : ''}${p.psn ? `<div class="det"><b class="mono">${esc(p.psn.numero)}</b> · ${esc(p.psn.fecha)} · ref. <span class="mono">${esc(p.psn.referencia)}</span> · ${esc(p.psn.bancoOrigen || p.psn.remitente)} → ${esc(p.psn.cuenta)}<br>
-          Disponible ${p.psn.moneda === 'BS' ? 'Bs ' : '$ '}${usd(p.psn.saldo)}${p.psn.moneda === 'BS' ? ` · BCV del día del pago ${usd(p.psn.tasa)}` : ''} · no pasa por la caja</div>` : ''}${(m.pide || []).filter(k => CAMPOS_PAGO[k]).map(k => {
+          Disponible ${p.psn.moneda === 'BS' ? 'Bs ' : '$ '}${usd(p.psn.saldo)}${p.psn.moneda === 'BS' ? ` · BCV del día del pago ${usd(p.psn.tasa)}` : ''} · no pasa por la caja</div>` : ''}${selectBancoRecibe(p, m)}${(m.pide || []).filter(k => CAMPOS_PAGO[k]).map(k => {
           const [campo, et] = CAMPOS_PAGO[k];
           if (k === 'PROVEEDOR') return `<label>${et}<select data-f="${campo}"><option value="">—</option>${provs.map(x => `<option ${x.nombre === p[campo] ? 'selected' : ''}>${esc(x.nombre)}</option>`).join('')}</select></label>`;
           const cuentas = S.ini.zelleCuentas || [];
@@ -458,7 +488,7 @@ function editorPagos(caja, pagos, alCambiar, tasaFn) {
           const pts = (S.ini.puntosVenta || []).filter(x => x.sede === S.sede);
           if (k === 'TERMINAL' && pts.length) return `<label>${et}<select data-f="${campo}"><option value="">— ¿Cuál? —</option>${pts.map(x => `<option value="${esc(x.terminal)}" ${x.terminal === p[campo] ? 'selected' : ''}>${esc(x.terminal)}${x.descripcion ? ' · ' + esc(x.descripcion) : ''}</option>`).join('')}</select></label>`;
           if (k === 'REMITENTE') return `<label>${et}<input data-f="${campo}" value="${esc(p[campo] || '')}" placeholder="Titular de la cuenta que envía" style="text-transform:uppercase"></label>`;
-          return `<label>${et}<input data-f="${campo}" value="${esc(p[campo] || '')}" ${k === 'BANCO' ? 'list="lBancos"' : ''}></label>`;
+          return `<label>${k === 'BANCO' && BANCO_RECIBE[m.tipo] ? 'Banco que envía' : et}<input data-f="${campo}" value="${esc(p[campo] || '')}" ${k === 'BANCO' ? 'list="lBancos"' : ''}></label>`;
         }).join('')}</div>
         <button type="button" class="btn chico rojo" data-quitar title="Quitar">${ico('x')}</button></div>`;
     }).join('') + `<datalist id="lBancos">${BANCOS.map(b => `<option>${b}</option>`).join('')}</datalist>`;
@@ -560,17 +590,18 @@ function dialogoCobro() {
   // tipo: P1 (casilla "Precio en divisas") o P2. Empieza con el precio por defecto de Configuración (PRECIO_DEFECTO);
   // con AUTO lo decide el primer pago: divisas → P1, bolívares → P2.
   const defP = S.ini.precioDefecto || 'P2';
-  const P = { pagos: [], vuelto: 'ENTREGADO', vueltoMoneda: '', aCredito: false, cuadrar: false, ajustar: false, tipo: defP === 'P1' ? 'P1' : 'P2', manual: defP !== 'AUTO', dl: { paga: '', monto: '', origen: 'CAJA:USD', referencia: '', moto: '' }, fl: { monto: '', detalle: '' } };
+  const P = { pagos: [], vuelto: 'ENTREGADO', vueltoMoneda: '', aCredito: false, cuadrar: false, ajustar: false, tipo: V.tipoPrecio ? tipoPedido(V) : defP === 'P1' ? 'P1' : 'P2', manual: !!V.tipoPrecio || defP !== 'AUTO', obj: 0, dl: { paga: '', monto: '', origen: 'CAJA:USD', referencia: '', moto: '' }, fl: { monto: '', detalle: '' } };
   const zonaSede = ((S.ini.sedes || []).find(s => s.codigo === S.sede) || {}).zona || '';
   const met = S.ini.metodos || [];
   const div = met.filter(m => m.grupo !== 'BS' && m.tipo !== 'SALDO_FAVOR' && m.tipo !== 'SIN_NOTIFICAR'), bsm = met.filter(m => m.grupo === 'BS' && m.tipo !== 'SIN_NOTIFICAR' && m.tipo !== 'RETENCION');
   const retM = met.find(m => m.tipo === 'RETENCION'), especial = !!cli && cli.contribuyente === 'ESPECIAL';
   // IVA de la venta en Bs (sin delivery ni flete): la retención es un % de ese IVA.
-  const ivaVentaBs = () => { const i = (S.ini.ivaVentaPct || 16) / 100; return r2((P.tipo === 'P1' ? c.T1 : c.T2) * tc() * i / (1 + i)); };
+  const ivaVentaBs = () => { const i = (S.ini.ivaVentaPct || 16) / 100; return r2(Tv() * tc() * i / (1 + i)); };
   const favor = met.find(m => m.tipo === 'SALDO_FAVOR'), hayPsn = met.some(m => m.tipo === 'SIN_NOTIFICAR');
   const Dl = () => P.dl.paga === 'CLIENTE' ? Math.max(0, Number(P.dl.monto) || 0) : 0;
   const Fl = () => Math.max(0, Number(P.fl.monto) || 0);
-  const T = () => r2((P.tipo === 'P1' ? c.T1 : c.T2) + Dl() + Fl()), tc = () => tasaDe(P.tipo);
+  const base = () => P.tipo === 'P1' ? c.T1 : c.T2, conObj = () => P.obj > 0 && P.objTipo === P.tipo, Tv = () => conObj() ? P.obj : base();
+  const T = () => r2(Tv() + Dl() + Fl()), tc = () => tasaDe(P.tipo);
   const libreAj = () => S.ini.ajusteCobroLibre === undefined ? 1 : Number(S.ini.ajusteCobroLibre);
   abrirModal(`<div class="cabecera" style="margin-bottom:4px"><div><h2>Cobrar</h2><small>${cli ? esc(cli.nombre) + ' · ' + esc(cli.tipoDoc + '-' + cli.documento) : 'Consumidor final'} · ${V.items.length} artículos${esAdmin() ? ` · BCV ${usd(tasa())}${tasaUsdt() ? ' · USDT ' + usd(tasaUsdt()) : ''}` : ''}</small></div></div>
     ${puede('caja') && !cajaLista() ? `<div class="nota peligro" style="display:flex;gap:10px;align-items:center;margin-bottom:10px">${ico('alerta')} <span>${cajaActual() ? 'La caja de la tienda es del día anterior: ciérrala y abre la de hoy.' : `Para cobrar abre la caja de ${esc(S.sede)}.`}</span>
@@ -579,6 +610,7 @@ function dialogoCobro() {
       <button type="button" class="p2" data-tp="P2"><small>Precio 2</small><b>$ ${usd(c.T2)}</b></button></div>
     ${esAdmin() ? `<p class="det" style="margin:-4px 0 10px">Precio 1: paga con dólares, Zelle o USDT; si una parte la paga en bolívares, se toma a la tasa USDT${tasaUsdt() ? ` (Bs ${usd(tasaUsdt())})` : ` <b>(sin tasa USDT cargada: se usará ${tasaImpl() ? 'la implícita' : 'la BCV'})</b>`}. Precio 2: bolívares a tasa BCV (Bs ${usd(tasa())}).</p>` : ''}
     <div class="cobro-res" id="cbRes"></div>
+    <div id="cbRedo" style="margin:-4px 0 10px"></div>
     <div class="cobro">
       <div class="metodos div"><h4>Divisas</h4><div class="grid">${div.map(tarjetaMetodo).join('')}</div></div>
       <div class="metodos bs"><h4>Bolívares</h4><div class="grid">${bsm.map(tarjetaMetodo).join('')}</div></div>
@@ -624,6 +656,32 @@ function dialogoCobro() {
         : `<div class="listo"><small>${completo ? 'Completo' : 'Falta'}</small><b>${completo ? ico('check') + ' Listo' : '$ ' + usd(T())}</b><span class="det">${completo ? (Dl() || Fl() ? 'Total a cobrar $ ' : 'Total de la venta $ ') + usd(k.total) : 'elige cómo paga'}</span></div>`}`;
     return k;
   };
+  // E17: cambiar el total (redondeo). La diferencia se reparte en % entre los productos; hasta el ajuste libre no pide clave.
+  const pintarRedo = abierto => {
+    const caja = $('#cbRedo'), dif = conObj() ? r2(P.obj - base()) : 0;
+    P.redoAbierto = !!abierto;
+    if (!abierto) {
+      caja.innerHTML = `<button type="button" class="btn chico" id="cbRedoBtn">${ico('lapiz')} Cambiar total</button>${dif ? ` <span class="det">Total cambiado de $ ${usd(base())} a <b>$ ${usd(P.obj)}</b> (${dif > 0 ? '+' : '−'}$ ${usd(Math.abs(dif))}, repartido en los productos${Math.abs(dif) > libreAj() + 0.005 ? '; lo autoriza un gerente o administración' : ''}). <a href="#" id="cbRedoQuitar">Quitar</a></span>` : ''}`;
+      $('#cbRedoBtn').onclick = () => pintarRedo(true);
+      if ($('#cbRedoQuitar')) $('#cbRedoQuitar').onclick = e => { e.preventDefault(); P.obj = 0; pintarRedo(); fin(); };
+      return;
+    }
+    caja.innerHTML = `<div class="fila-form" style="align-items:flex-end"><label>Nuevo total de los productos · ${NOMBRE_PRECIO[P.tipo]} ($)<input id="cbRedoV" type="number" min="0" step="0.01" value="${r2(Tv())}" style="width:140px"></label>
+      <label>o en Bs<input id="cbRedoBs" type="number" min="0" step="0.01" value="${r2(Tv() * tc())}" style="width:150px"></label>
+      <button type="button" class="btn chico primario" id="cbRedoOk">Aplicar</button><button type="button" class="btn chico" id="cbRedoNo">Cancelar</button></div>
+      <div class="det" style="margin-top:4px">La diferencia se reparte en porcentaje entre los productos: la nota y la factura salen con esos precios. Hasta $ ${usd(libreAj())} lo hace quien cobra; más, lo autoriza un gerente o administración.</div>`;
+    $('#cbRedoBs').oninput = e => { $('#cbRedoV').value = r2((Number(e.target.value) || 0) / tc()); };
+    $('#cbRedoV').oninput = e => { $('#cbRedoBs').value = r2((Number(e.target.value) || 0) * tc()); };
+    $('#cbRedoV').focus(); $('#cbRedoV').select();
+    $('#cbRedoNo').onclick = () => pintarRedo();
+    $('#cbRedoOk').onclick = () => {
+      const v = r2(Number($('#cbRedoV').value) || 0);
+      if (!(v > 0)) return aviso('Escribe el nuevo total.', 'error');
+      if (v < base() * 0.5 || v > base() * 1.5) return aviso('El nuevo total se aleja demasiado del total de la nota.', 'error');
+      P.obj = Math.abs(v - base()) < 0.005 ? 0 : v; P.objTipo = P.tipo;
+      pintarRedo(); fin();
+    };
+  };
   const pintarDl = () => {
     const p = P.dl.paga, m = Number(P.dl.monto) || 0;
     $('#cbDlOrL').style.display = p === 'TIENDA' || p === 'CLIENTE' ? '' : 'none';
@@ -638,6 +696,7 @@ function dialogoCobro() {
   };
   const fin = () => {
     pintarDl();
+    if (!P.redoAbierto) pintarRedo();
     const k = resumen();
     let html = '';
     // «Cuadrar» con un pago sin notificar: diferencias pequeñas se cierran con lo recibido.
@@ -738,15 +797,20 @@ function dialogoCobro() {
       const k = calcCobro(T(), P.pagos, tc());
       const ajustar = (P.ajustar && k.saldo > 0) || (P.vuelto === 'AJUSTE' && k.exceso > 0);
       const flete = Fl() ? { monto: Fl(), detalle: P.fl.detalle } : null;
-      const enviar = autAj => conSaldoOtraTienda(t => conCarga(call('registrarNota', datosNota('VENTA', { pagos: P.pagos.map(p => { const x = Object.assign({}, p); delete x.psn; return x; }),
+      const aut = { AJUSTE_COBRO: '', REDONDEO: '' };
+      const enviar = () => conSaldoOtraTienda(t => conCarga(call('registrarNota', datosNota('VENTA', { pagos: P.pagos.map(p => { const x = Object.assign({}, p); delete x.psn; return x; }),
         vuelto: P.vuelto === 'AJUSTE' ? 'ENTREGADO' : P.vuelto, vueltoMoneda: vMon(),
-        aCredito: P.aCredito && !P.cuadrar && !ajustar, cuadrar: P.cuadrar, ajustar: ajustar && !P.cuadrar, autorizacionAjuste: autAj, flete, tipoPrecio: P.tipo, delivery, autorizacionFavor: t }))));
+        aCredito: P.aCredito && !P.cuadrar && !ajustar, cuadrar: P.cuadrar, ajustar: ajustar && !P.cuadrar, autorizacionAjuste: aut.AJUSTE_COBRO, flete, tipoPrecio: P.tipo, delivery, autorizacionFavor: t,
+        totalObjetivo: conObj() ? P.obj : '', autorizacionRedondeo: aut.REDONDEO }))));
       let r;
-      try { r = await enviar(''); } catch (e) {
-        if (!/^AJUSTE_COBRO\|/.test(e.message || '')) throw e;
-        const t = await pedirSupervisor('Autorizar ajuste del cobro', String(e.message).replace(/^[A-Z_]+\|/, ''), 'AJUSTE_COBRO');
-        if (!t) return;
-        r = await enviar(t);
+      for (let i = 0; !r; i++) {
+        try { r = await enviar(); } catch (e) {
+          const m = /^(AJUSTE_COBRO|REDONDEO)\|/.exec(e.message || '');
+          if (!m || i > 2) throw e;
+          const t = await pedirSupervisor(m[1] === 'REDONDEO' ? 'Autorizar el cambio del total' : 'Autorizar ajuste del cobro', String(e.message).replace(/^[A-Z_]+\|/, ''), m[1]);
+          if (!t) return;
+          aut[m[1]] = t;
+        }
       }
       S.venta = ventaVacia();
       refrescarExistencias().then(() => { if (S.vista === 'vender') pintarResultadosPos(); }).catch(() => {});
@@ -765,6 +829,7 @@ function resultadoVenta(r) {
       <div>${r.vuelto ? (r.vueltoDestino === 'SALDO_FAVOR' ? 'Queda a favor del cliente' : 'Vuelto a entregar') : 'Vuelto'}<b>${r.vuelto ? (r.vueltoMoneda === 'BS' ? bs(r.vueltoBs) : `$ ${usd(r.vuelto)}`) : '—'}</b>${r.vuelto ? `<span class="det">${r.vueltoMoneda === 'BS' ? '$ ' + usd(r.vuelto) : bs(r.vueltoBs)}</span>` : ''}</div>
       <div>${r.saldo ? 'Queda a crédito' : 'Estado'}<b>${r.saldo ? `$ ${usd(r.saldo)}` : 'Pagada'}</b></div>
     </div>
+    ${r.redondeo ? `<p class="det" style="text-align:center;margin-top:8px">Total cambiado ${r.redondeo > 0 ? '+' : '−'}$ ${usd(Math.abs(r.redondeo))}, repartido en los precios de los productos.</p>` : ''}
     ${r.flete ? `<p class="det" style="text-align:center;margin-top:8px">Incluye flete de $ ${usd(r.flete)} (ingreso de la tienda, fuera de la venta).</p>` : ''}
     ${r.ajusteCuadre ? `<p class="det" style="text-align:center;margin-top:8px">${r.ajusteTipo === 'DIFERENCIA' ? 'Diferencia ajustada' : 'Cuadrada con el pago del banco'}: se cobraron $ ${usd(Math.abs(r.ajusteCuadre))} ${r.ajusteCuadre > 0 ? 'menos' : 'más'} que la nota.</p>` : ''}
     ${r.delivery ? `<p class="det" style="text-align:center;margin-top:8px">Delivery $ ${usd(r.delivery.monto)} · ${{ TIENDA: 'pagado por la tienda (gasto)', CLIENTE: 'cobrado al cliente y pagado al motorizado', DIRECTO: 'pagado por el cliente directo al motorizado' }[r.delivery.paga]}</p>` : ''}
@@ -919,7 +984,7 @@ async function retomarNota(id) {
   n.items.forEach(i => apartado[i.itemId] = (apartado[i.itemId] || 0) + i.cantidad);
   S.venta = Object.assign(ventaVacia(), {
     items: n.items.filter(i => itemDe(i.itemId)).map(i => ({ itemId: i.itemId, cantidad: i.cantidad, descPct: i.descPct, precio1: i.precioLista ? i.precio1 : undefined })),
-    descPct: n.descPct, cliente: n.cliente || null, vehiculo: n.vehiculo, observacion: n.observacion, obsInterna: n.obsInterna || '',
+    descPct: n.descPct, tipoPrecio: n.tipoPrecio || undefined, cliente: n.cliente || null, vehiculo: n.vehiculo, observacion: n.observacion, obsInterna: n.obsInterna || '',
     origen: { id: n.id, numero: n.numero, tipo: n.tipo, items: n.reservaVigente ? apartado : null, vendedor: n.vendedor, enviadaCaja: n.enviadaCaja },
   });
   cerrarModal();
@@ -959,7 +1024,7 @@ async function detalleNota(id) {
           ${n.saldo ? `<tr><td><b>Saldo por cobrar</b>${n.vence ? `<div class="det">vence ${esc(n.vence)}</div>` : ''}</td><td class="num ambar"><b>$ ${usd(n.saldo)}</b></td></tr>` : ''}
           ${costos && n.estado !== 'ANULADA' ? `<tr><td class="det">Utilidad real</td><td class="num det">$ ${usd(n.utilidad)}</td></tr>` : ''}` : ''}</table>
     </div>
-    <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap"><button class="btn" id="dnImp">${ico('imprimir')} Imprimir</button>
+    <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap"><button class="btn" id="dnImp">${ico('imprimir')} Imprimir</button><button class="btn" id="dnWaTxt" title="Copia los artículos y el total con el formato para WhatsApp">${ico('copiar')} Copiar para WhatsApp</button>
       ${n.tipo === 'VENTA' && ['PAGADA', 'CREDITO'].includes(n.estado) && !n.factura && !(n.postventa || []).length && puede('facturar') ? `<button class="btn primario" id="dnFac">${ico('nota')} Facturar</button>` : ''}
       ${n.facturaDet && puede('venta_anular') ? `<button class="btn" id="dnAnuFac">Anular factura</button>` : ''}
       ${abrible && puede('venta_crear') ? `<button class="btn primario" id="dnRet">Retomar en el punto de venta</button>` : ''}
@@ -968,6 +1033,7 @@ async function detalleNota(id) {
       <div class="espacio"></div>
       ${(n.estado === 'PAGADA' || n.estado === 'CREDITO') && puede('venta_anular') ? `<button class="btn rojo" id="dnAnu" ${n.factura ? 'disabled title="Anula primero la factura"' : (n.postventa || []).length ? 'disabled title="Tiene devoluciones o cambios"' : ''}>Anular venta</button>` : ''}
       ${abrible && (puede('venta_anular') || n.vendedor === S.ses.usuario) ? `<button class="btn rojo" id="dnAnu">Descartar</button>` : ''}</div>`, 1060);
+  $('#dnWaTxt').onclick = () => copiarWhatsApp(textoWhatsAppNota(n), n.items.length);
   $('#dnImp').onclick = () => vistaImpresion(n.tipo === 'VENTA' ? n.numero : `${TITULO_NOTA[n.tipo]} ${n.numero}`, n.clienteNombre, docNota(n, true), { ticket: true, wa: waNota(n) });
   ['Dev:DEVOLUCION', 'Cam:CAMBIO', 'Mod:MODIFICACION'].forEach(x => { const [b, t] = x.split(':'); if ($('#dn' + b)) $('#dn' + b).onclick = () => dialogoPostventa(n, t); });
   $$('[data-pv]').forEach(a => a.onclick = e => { e.preventDefault(); imprimirPostventa(Number(a.dataset.pv)); });
@@ -1098,6 +1164,13 @@ async function imprimirNota(id) {
   try { const n = await conCarga(call('getNota', id)); vistaImpresion(n.tipo === 'VENTA' ? n.numero : `${TITULO_NOTA[n.tipo]} ${n.numero}`, n.clienteNombre, docNota(n), { ticket: true, wa: waNota(n) }); } catch (e) { fallo(e); }
 }
 /** v3.7: datos para enviar una nota, factura, presupuesto o pedido en espera por WhatsApp. */
+/** E17: texto para WhatsApp de una nota, presupuesto o pedido, con su precio (el cobrado o el elegido). */
+function textoWhatsAppNota(n) {
+  const venta = n.tipo === 'VENTA', legado = venta && !n.tipoPrecio;
+  const tp = n.tipoPrecio || (S.ini.precioDefecto === 'P1' ? 'P1' : 'P2'), P1 = tp === 'P1' && !legado;
+  const lineas = n.items.map(i => ({ desc: i.descripcion, cantidad: i.cantidad, unit: (P1 ? i.precio1 : i.precio2) * (1 - (i.descPct || 0) / 100), total: P1 ? i.totalP1 : i.totalP2 }));
+  return textoWhatsApp(lineas, P1 ? 'P1' : 'P2', { total: legado || venta ? n.total : (P1 ? n.totalP1 : n.totalP2), descPct: n.descPct });
+}
 function waNota(n) {
   const tit = n.tipo === 'VENTA' ? (n.factura ? 'Factura' : 'Nota de venta') : TITULO_NOTA[n.tipo] || 'Documento';
   const total = n.total || (n.tipoPrecio === 'P1' ? n.totalP1 : n.totalP2) || 0;
@@ -1115,7 +1188,7 @@ function docNota(n, reimpresion) {
   const legado = venta && !n.tipoPrecio; // notas de la versión 2 (precio proporcional)
   const tp = n.tipoPrecio || (S.ini.precioDefecto === 'P1' ? 'P1' : 'P2');
   const P1 = tp === 'P1';
-  const tcN = n.tipoPrecio ? n.tasa : tasaDe(tp);
+  const tcN = venta && n.tipoPrecio ? n.tasa : tasaDe(tp); // presupuestos y esperas: tasa del día del precio elegido
   const totN = legado ? n.total : venta ? n.total : (P1 ? n.totalP1 : n.totalP2);
   // Presupuesto: cada renglón sin IVA (la suma da la base imponible; abajo se agregan el IVA y el total).
   const sinIva = n.tipo === 'PRESUPUESTO' ? 1 + (S.ini.ivaVentaPct || 0) / 100 : 1;

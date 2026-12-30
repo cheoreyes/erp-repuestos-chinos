@@ -33,6 +33,12 @@ window.google = { script: { run: new Proxy({}, { get: (_, k) => k.startsWith('wi
 
 http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') { res.writeHead(200, CORS); return res.end(); }
+  // E17: fotos de la demo (en memoria).
+  if (req.method === 'GET' && req.url.startsWith('/fotos/')) {
+    const f = motor.almacen.mapa && motor.almacen.mapa.get(decodeURIComponent(req.url.slice(7)));
+    if (!f) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'Content-Type': f.tipo, 'Access-Control-Allow-Origin': '*' }); return res.end(Buffer.from(f.bytes));
+  }
   if (req.method === 'POST' && req.url === '/erp') {
     let b = ''; for await (const c of req) b += c;
     const t0 = Date.now();

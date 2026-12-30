@@ -104,6 +104,7 @@ function usuarioFila_(usuario) {
 function login(usuario, clave) {
   SOLO_LECTURA_ = false;
   asegurarRoles38_();
+  asegurarColoresProveedores17_();
   usuario = txt_(usuario).toLowerCase();
   const u = usuarioFila_(usuario);
   if (!u || !bool_(u.ACTIVO) || u.CLAVE_HASH !== hashClave_(usuario, clave)) {
@@ -226,7 +227,7 @@ function datosIniciales_(ses) {
     topeDescuento: topeDescuento_(ses.rol),
     diasCreditoCliente: num_(config_('DIAS_CREDITO_CLIENTE', '15')),
     puntosVenta: puntosVenta_().filter(function (p) { return p.activo; }),
-    cuentasEmpresa: puede_(ses, 'venta_crear') ? cuentasBanco_().filter(function (c) { return c.activa; }).map(function (c) { return { id: c.id, nombre: c.nombre, moneda: c.moneda, zona: c.zona, tipo: c.tipo }; }) : [],
+    cuentasEmpresa: puede_(ses, 'venta_crear') ? cuentasBanco_().filter(function (c) { return c.activa; }).map(function (c) { return { id: c.id, nombre: c.nombre, moneda: c.moneda, zona: c.zona, tipo: c.tipo, recibe: c.recibe }; }) : [],
     cajas: puede_(ses, 'caja') ? cajasDelUsuario_(ses) : {},
     denominaciones: denominaciones_(),
     zelleCuentas: config_('ZELLE_CUENTAS', '').split(',').map(function (s) { return s.trim(); }).filter(String),
@@ -234,6 +235,8 @@ function datosIniciales_(ses) {
     diasCreditoProveedor: num_(config_('DIAS_CREDITO_PROVEEDOR', '30')),
     ivaComprasPct: num_(config_('IVA_COMPRAS_PCT', '16')),
     ivaVentaPct: num_(config_('IVA_VENTA_PCT', '16')),
+    fotos: fotosPorItem_(),
+    redondeoEntero: config_('REDONDEO_ENTERO', 'NO') === 'SI',
     precioDefecto: ['P1', 'P2', 'AUTO'].indexOf(config_('PRECIO_DEFECTO', 'P2').toUpperCase()) >= 0 ? config_('PRECIO_DEFECTO', 'P2').toUpperCase() : 'P2',
   };
 }

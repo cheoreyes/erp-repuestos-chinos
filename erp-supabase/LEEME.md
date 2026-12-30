@@ -177,3 +177,40 @@ Tabla DEVOLUCIONES: columnas nuevas CUENTA_ID, BENEFICIARIO, BENEFICIARIO_DOC, B
   - Regla del SENIAT: letra (V=1, E=2, J=3, P=4, G=5) × 4 y los 8 dígitos por 3, 2, 7, 6, 5, 4, 3, 2; dígito = 11 − (suma mod 11), y 0 si da 10 u 11.
 - La importación de clientes del Arranque ya no avisa «falta el RIF completo» para personas con cédula (sí para J y G).
 - Pruebas: `test/prueba-e16.js` (servicio de cédulas simulado). Se ajustaron tres pruebas viejas: el RIF de ejemplo (V-12345678-9 → V-12345678-1, el válido), facturar con solo cédula (ahora se puede) y el aviso del Arranque.
+
+## Entrega 17 — Colores, precio del pedido, redondeo, copiar para WhatsApp, fotos y banco que recibe (solo versión Supabase)
+
+- **Colores de proveedores:** al primer inicio de sesión se ponen los colores pedidos por la tienda: KEN #000000, AUTOFRANCE #4682B4, KUANG D y KUANG C #6F2DA8, JL DIESEL #777B7E, DVL #FF2800, TRANSVICTORIA #E07117, OBELISCO #9C7D63, FRACO #FFA6C9, 4K #777B7E y DISDENSO #E1AD01.
+  - Un proveedor que repetía uno de esos colores toma otro de la paleta.
+  - Se aplica una sola vez (propiedad `COLORES_V17`); después cada color se cambia en Proveedores.
+  - El nombre del proveedor ya se oculta por rol con el permiso «Ver proveedor»: sin él solo se ve el punto de color.
+- **Precio del pedido:** en el punto de venta, un clic en «Total a Precio 1» o «Total a Precio 2» elige el precio (por defecto Precio 2).
+  - Con ese precio salen el presupuesto, el pedido en espera (guardan `TIPO_PRECIO`), la vista previa y el mensaje copiado.
+  - El cobro abre con ese precio, y ahí todavía se puede cambiar.
+  - Presupuestos y esperas se imprimen a la tasa del día del precio elegido.
+- **Cambiar total (redondeo) al cobrar:** se escribe el nuevo total en $ o en Bs.
+  - La diferencia se reparte en porcentaje entre los productos: precio y total de cada línea (P1 y P2) se multiplican por el mismo factor, y el total del precio cobrado queda exacto.
+  - Hasta `AJUSTE_COBRO_LIBRE_USD` ($ 1) lo hace quien cobra; más de eso lo autoriza un gerente o administración (motivo `REDONDEO`).
+  - No se acepta un total por debajo de la mitad ni por encima de 1,5 veces el de la nota.
+  - Queda en la auditoría (antes, después, diferencia y quién autorizó).
+- **Copiar para WhatsApp** (formato del sistema anterior: ✅ cantidad y descripción, ▪ precio, «C/U ➜ total» si hay más de 1, 📝 total y 💡 nota del tipo de precio):
+  - **Tecla C** en Búsqueda y Punto de venta copia el producto bajo el mouse. Con **Ctrl+clic** se marcan varios y C los copia todos.
+  - **Botón «Copiar para WhatsApp»** en el pedido y en el detalle de notas, presupuestos y pedidos.
+  - Sale con el precio elegido (Precio 2 con la nota de la tasa BCV, o Precio 1 con la nota de pago en divisas).
+- **Fotos de los artículos** (Supabase Storage, carpeta pública `fotos`; tabla `FOTOS`; `src/Fotos.gs`):
+  - En Búsqueda, Punto de venta y la ficha del artículo, el botón verde «📷 Fotos» abre la galería, con «Copiar imagen» para pegarla en WhatsApp y «Abrir en otra pestaña».
+  - Quien edita artículos (`articulo_editar`) ve «📷 Sin foto» y puede agregar y borrar fotos, hasta 10 por artículo. La pantalla reduce cada foto a 1600 px en JPG antes de subirla.
+  - Subir y borrar los hace la Edge Function con la clave de servicio que Supabase le da (`SUPABASE_SERVICE_ROLE_KEY`); no hay claves en el código.
+  - El motor tiene el servicio `FotosApp` (subir, borrar, url) con el mismo esquema de acciones pendientes que `UrlFetchApp`. En las pruebas y en la demo local las fotos quedan en memoria y se sirven en `/fotos/…`.
+  - La carpeta se crea una vez por proyecto con `sql/03_fotos.sql`.
+- **Banco que recibe:** en pago móvil y transferencia, el cobro pide «Banco que recibe», entre las cuentas de la empresa que reciben ese método en la zona de la tienda (Configuración → Cuentas, «Recibe»).
+  - Con una sola cuenta se toma sola; sin cuentas configuradas no se pide. El campo del banco del cliente pasa a llamarse «Banco que envía».
+  - Queda en `PAGOS.CUENTA` y el cobro entra al saldo de esa cuenta en Bancos.
+- **Redondeo al dólar entero** (parámetro `REDONDEO_ENTERO`, por defecto NO): con SI, el total de cada venta, presupuesto y pedido sube al dólar entero siguiente, cada precio por separado (ej. Precio 1 $ 10,35 → $ 11 y Precio 2 $ 11,90 → $ 12).
+  - La diferencia se reparte en % entre los artículos, igual que «Cambiar total». Los precios de la lista no cambian.
+  - El pedido muestra «redondeado» en los totales. «Cambiar total» sigue disponible al cobrar.
+- **Lote del punto de venta = total del día:** en Bancos → Puntos de venta hay una línea por tienda, día y cuenta que abona, con la suma de todos sus terminales. Los terminales sin cuenta van juntos.
+  - Lo esperado usa la comisión de cada terminal sobre lo cobrado en él.
+  - El lote de hoy queda «Abierto» mientras la caja de la tienda siga abierta. Al cerrar la caja pasa a «Cerrado · por liquidar».
+  - Se liquida una vez con lo que abonó el banco. La liquidación se guarda con `TERMINAL = CUENTA:<id>`; las liquidaciones de antes (por terminal) se suman al lote de su cuenta.
+- Pruebas: `test/prueba-e17.js`.

@@ -35,6 +35,21 @@ function metodosPago_() {
  * Valida y convierte los pagos del formulario: [{metodo, monto, referencia, banco, terminal, remitente, proveedor}].
  * El monto va en la moneda del método; MONTO_USD se calcula con la tasa del día.
  */
+/** E17: pago móvil y transferencia indican el banco (cuenta de la empresa) que recibe, entre las que reciben ese método en la zona de la tienda.
+ *  Si hay una sola cuenta se toma sola; si no hay ninguna configurada, no se pide. Queda en PAGOS.CUENTA con el nombre de la cuenta. */
+function validarBancoRecibe_(pagos, sede) {
+  const zona = zonaDeSede_(sede);
+  pagos.forEach(function (p) {
+    if (p.tipo !== 'PAGO_MOVIL' && p.tipo !== 'TRANSFERENCIA') return;
+    const cs = cuentasBanco_().filter(function (c) { return c.activa && c.recibe.indexOf(p.tipo) >= 0 && (!c.zona || c.zona === zona) && c.moneda === p.moneda; });
+    if (!cs.length) return;
+    if (!p.cuenta && cs.length === 1) { p.cuenta = cs[0].nombre; return; }
+    if (!p.cuenta) throw new Error('Pago con ' + p.nombre + ': indica el banco que recibe.');
+    const c = cs.find(function (k) { return k.nombre === p.cuenta; });
+    if (!c) throw new Error('Pago con ' + p.nombre + ': ' + p.cuenta + ' no es una cuenta que recibe ' + p.nombre.toLowerCase() + ' en ' + sede + '.');
+  });
+}
+
 function normalizarPagos_(pagos, tasa, permitirRetencion) {
   const mapa = {};
   metodosPago_().forEach(function (m) { mapa[m.codigo] = m; });
@@ -457,7 +472,8 @@ function exigirSaldoTienda_(clienteId, monto, sede, aut) {
 
 const MOTIVOS_AUTORIZACION = { ANTICIPO: 'registrar un anticipo', SALDO_OTRA_TIENDA: 'usar saldo a favor de otra tienda',
   CAJA_ANTERIOR: 'cerrar la caja de un día anterior', APERTURA_DIF: 'abrir la caja con diferencia', AJUSTE_CAJA: 'registrar un ajuste de caja',
-  AJUSTE_COBRO: 'ajustar la diferencia de un cobro', TRASLADO_CAJA: 'pasar efectivo de la caja mayor a la caja' };
+  AJUSTE_COBRO: 'ajustar la diferencia de un cobro', TRASLADO_CAJA: 'pasar efectivo de la caja mayor a la caja',
+  REDONDEO: 'cambiar el total de una nota (redondeo)' };
 /** Autorizaciones que solo puede dar un administrador (no basta con autorizar descuentos). */
 const MOTIVOS_SOLO_ADMIN = { AJUSTE_CAJA: true };
 
@@ -728,6 +744,41 @@ function registrarNota(token, datos) {
     T1 = redondear_(T1 * (1 - dg / 100)); T2 = redondear_(T2 * (1 - dg / 100));
     C1 = redondear_(C1, 4); C2 = redondear_(C2, 4);
 
+    // E17: los precios de las líneas se ajustan en % (cada tipo de precio con su factor); se revisa de nuevo si quedan bajo el costo.
+    const escalar = function (f1, f2) {
+      det.forEach(function (d) {
+        d.PRECIO_1 = redondear_(d.PRECIO_1 * f1, 4); d.TOTAL_P1 = redondear_(d.TOTAL_P1 * f1);
+        d.PRECIO_2 = redondear_(d.PRECIO_2 * f2, 4); d.TOTAL_P2 = redondear_(d.TOTAL_P2 * f2);
+        const et = etiquetaItem_(info[String(d.ITEM_ID)]);
+        if ((f1 < 1 || f2 < 1) && bajoCosto.indexOf(et) < 0 && (d.PRECIO_1 * (1 - d.DESC_PCT / 100) < d.COSTO_1 - 0.005 || d.PRECIO_2 * (1 - d.DESC_PCT / 100) < d.COSTO_2 - 0.005)) bajoCosto.push(et);
+      });
+    };
+    // E17: con REDONDEO_ENTERO = SI cada total (Precio 1 y Precio 2) sube al dólar entero siguiente.
+    const entero = config_('REDONDEO_ENTERO', 'NO') === 'SI';
+    if (entero) {
+      const a1 = Math.ceil(T1 - 0.005), a2 = Math.ceil(T2 - 0.005);
+      if (a1 !== T1 || a2 !== T2) { escalar(T1 > 0 ? a1 / T1 : 1, T2 > 0 ? a2 / T2 : 1); T1 = a1; T2 = a2; }
+    }
+    // E17: «Cambiar total» al cobrar (redondeo). La diferencia se reparte en % entre los productos: cada precio y total de línea
+    // se multiplica por el mismo factor y el total del precio cobrado queda exactamente en lo pedido. Hasta el ajuste libre no pide clave.
+    let redondeo = null;
+    if (tipo === 'VENTA' && num_(datos.totalObjetivo) > 0) {
+      const baseT = tipoPrecio === 'P1' ? T1 : T2, obj = redondear_(num_(datos.totalObjetivo));
+      if (Math.abs(obj - baseT) >= 0.005) {
+        if (!(baseT > 0) || obj < baseT * 0.5 || obj > baseT * 1.5) throw new Error('El nuevo total ($ ' + obj.toFixed(2) + ') se aleja demasiado del total de la nota ($ ' + baseT.toFixed(2) + ').');
+        const dif = redondear_(obj - baseT), f = obj / baseT;
+        let autR = null;
+        if (Math.abs(dif) > ajusteCobroLibre_() + 1e-9) {
+          autR = leerAutorizacion_(ses, datos.autorizacionRedondeo, 'REDONDEO');
+          if (!autR) throw new Error('REDONDEO|Cambiar el total en $ ' + Math.abs(dif).toFixed(2) + ' supera $ ' + ajusteCobroLibre_().toFixed(2) + ': un gerente o administración debe autorizarlo.');
+        }
+        // Con el redondeo al entero, el otro precio conserva su total entero; si no, baja o sube en la misma proporción.
+        const fo = entero ? 1 : f;
+        if (tipoPrecio === 'P1') { escalar(f, fo); T1 = obj; T2 = redondear_(T2 * fo); } else { escalar(fo, f); T2 = obj; T1 = redondear_(T1 * fo); }
+        redondeo = { antes: baseT, total: obj, diferencia: dif, aut: autR };
+      }
+    }
+
     let cli = null;
     if (num_(datos.clienteId)) {
       cli = clienteFila_(datos.clienteId);
@@ -774,6 +825,8 @@ function registrarNota(token, datos) {
       if (tipo === 'ESPERA') nota.RESERVA_HASTA = res.reservaHasta = finReserva_();
       // «Enviar a caja»: el vendedor arma la nota y el Asistente la cobra.
       if (tipo === 'ESPERA' && datos.enviarCaja) nota.ENVIADA_CAJA = 'SI';
+      // E17: el precio elegido en el pedido (clic en el total) se guarda para imprimir, copiar y cobrar con él.
+      if (['P1', 'P2'].indexOf(txt_(datos.tipoPrecio)) >= 0) nota.TIPO_PRECIO = tipoPrecio;
       if (res.reservaHasta) res.reservaHasta = fechaTxt_(res.reservaHasta);
       numerar();
     } else {
@@ -790,6 +843,7 @@ function registrarNota(token, datos) {
       const autF = usoFavor > 0 ? leerAutorizacion_(ses, datos.autorizacionFavor, 'SALDO_OTRA_TIENDA') : null;
       if (usoFavor > 0) exigirSaldoTienda_(cli.ID, usoFavor, sede, autF);
       validarRetencionCobro_(pagos, cli, tipoPrecio === 'P1' ? T1 : T2);
+      validarBancoRecibe_(pagos, sede);
       const c = tipoPrecio === 'P1' ? cobroUnico_(T1 + D, C1 + D, pagos) : cobroUnico_(T2 + D, C2 + D, pagos);
       // «Cuadrar» con un pago sin notificar: la nota se cierra con lo recibido si la diferencia es pequeña.
       let ajusteCuadre = 0, ajusteTipo = '', autAjuste = null;
@@ -866,6 +920,7 @@ function registrarNota(token, datos) {
       if (dl) res.delivery = { paga: dl.paga, monto: dl.monto };
       if (flete) res.flete = flete.monto;
       gastarAutorizacion_(autAjuste);
+      if (redondeo) { gastarAutorizacion_(redondeo.aut); res.redondeo = redondeo.diferencia; }
       Object.assign(res, { total: c.total, totalBs: num_(nota.TOTAL_BS), tipoPrecio: tipoPrecio, tasa: tasa, fraccion: tipoPrecio === 'P1' ? 1 : 0, pagado: c.pagado, vuelto: c.exceso,
         vueltoBs: redondear_(c.exceso * tasa), vueltoDestino: destino, vueltoMoneda: nota.VUELTO_MONEDA, saldo: c.saldo, estado: nota.ESTADO, caja: caja.NUMERO,
         ajusteCuadre: ajusteCuadre, ajusteTipo: ajusteTipo });
@@ -876,7 +931,8 @@ function registrarNota(token, datos) {
     if (origen) Repo.actualizar('NOTAS', origen._fila, { ESTADO: 'CONVERTIDA', CONVERTIDA_EN: nota.NUMERO });
     auditar_(ses, 'VENTAS', 'NOTA_' + tipo, nota.NUMERO, { totalP1: T1, totalP2: T2, total: nota.TOTAL_USD, saldo: nota.SALDO_USD, cliente: nota.CLIENTE_DOC,
       descuento: maxDesc, autorizo: autorizo, origen: origen ? origen.NUMERO : '', tipoPrecio: nota.TIPO_PRECIO || '', precioBajado: bajados, autorizoPrecio: autorizoPrecio,
-      ajuste: nota.AJUSTE_CUADRE_USD || '', ajusteTipo: nota.AJUSTE_TIPO || '', autorizoAjuste: nota.AUTORIZO_AJUSTE || '', flete: nota.FLETE_USD || '' });
+      ajuste: nota.AJUSTE_CUADRE_USD || '', ajusteTipo: nota.AJUSTE_TIPO || '', autorizoAjuste: nota.AUTORIZO_AJUSTE || '', flete: nota.FLETE_USD || '',
+      redondeo: redondeo ? { antes: redondeo.antes, total: redondeo.total, diferencia: redondeo.diferencia, autorizo: redondeo.aut && redondeo.aut.usuario !== ses.usuario ? redondeo.aut.usuario : '' } : '' });
     if (bajoCosto.length && tipo !== 'PRESUPUESTO') auditar_(ses, 'VENTAS', 'PRECIO_BAJO_COSTO', nota.NUMERO, { articulos: bajoCosto, autorizo: autorizoPrecio });
     if (ticketPrecio) CacheService.getScriptCache().remove(ticketPrecio); // la autorización se gasta solo si la nota se registró
     return res;

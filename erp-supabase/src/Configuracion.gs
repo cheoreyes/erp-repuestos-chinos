@@ -134,6 +134,38 @@ function guardarParametro(token, clave, valor) {
  * v3.7 Entrega 8: roles nuevos (Administración y Auditor), nombres (Maestro, Almacenista) y quitar el cobro al Vendedor y la venta
  * al Almacenista. Corre una sola vez, al primer ingreso después de publicar (no hace falta ejecutar instalar).
  */
+/** Entrega 17: colores fijos de los proveedores principales (pedido de la tienda). Una sola vez; después se cambian en Proveedores.
+ *  El resto de proveedores conserva su color, salvo que repita uno de estos: entonces toma uno de la paleta. */
+const COLORES_PROVEEDORES_17 = [['KEN', '#000000'], ['AUTOFRANC', '#4682B4'], ['KUANG D', '#6F2DA8'], ['KUANG C', '#6F2DA8'], ['JL DIESEL', '#777B7E'],
+  ['DVL', '#FF2800'], ['TRANSVICTO', '#E07117'], ['OBELISCO', '#9C7D63'], ['FRACO', '#FFA6C9'], ['4K', '#777B7E'], ['DISDENSO', '#E1AD01']];
+
+function colorFijoProveedor_(nombre) {
+  nombre = txt_(nombre).toUpperCase();
+  const e = COLORES_PROVEEDORES_17.find(function (c) { return nombre === c[0] || (c[0].length >= 9 && nombre.indexOf(c[0]) === 0); });
+  return e ? e[1] : '';
+}
+
+function asegurarColoresProveedores17_() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('COLORES_V17') || !Repo.existe('PROVEEDORES')) return;
+  comoSistema_(function () {
+    conLock_(function () {
+      if (props.getProperty('COLORES_V17')) return;
+      const fijos = COLORES_PROVEEDORES_17.map(function (c) { return c[1].toUpperCase(); });
+      let n = 0;
+      Repo.filas('PROVEEDORES').forEach(function (p) {
+        if (!txt_(p.NOMBRE)) return;
+        const fijo = colorFijoProveedor_(p.NOMBRE), actual = txt_(p.COLOR).toUpperCase();
+        let nuevo = fijo;
+        if (!fijo && (!actual || fijos.indexOf(actual) >= 0)) nuevo = COLORES_PROVEEDOR[n++ % COLORES_PROVEEDOR.length];
+        if (nuevo && nuevo.toUpperCase() !== actual) Repo.actualizar('PROVEEDORES', p._fila, { COLOR: nuevo });
+      });
+      props.setProperty('COLORES_V17', new Date().toISOString());
+      limpiarCaches_();
+    });
+  });
+}
+
 function asegurarRoles38_() {
   const props = PropertiesService.getScriptProperties();
   if (props.getProperty('ROLES_V38') || !Repo.existe('ROLES')) return;

@@ -59,7 +59,7 @@ function pintarResultados() {
         return `<tr class="clic item-prov" data-id="${id}" data-ci="${esc(ci)}" style="--c:${esc(colorProv(val(f, 'PROV')))}">
           <td class="mono">${mismo ? '<span class="det">〃</span>' : `<b>${esc(ci)}</b>${equiv > 1 ? `<div class="det">${equiv} proveedores</div>` : ''}`}</td>
           <td>${provTag(val(f, 'PROV'))}<div class="mono det">${esc(val(f, 'CP'))}</div></td>
-          <td><b>${esc(val(f, 'DESC'))}</b><div class="det">${esc(val(f, 'APL'))}${val(f, 'MED') ? ' · ' + esc(val(f, 'MED')) : ''}</div></td>
+          <td><b>${esc(val(f, 'DESC'))}</b> ${botonFotos(id)}<div class="det">${esc(val(f, 'APL'))}${val(f, 'MED') ? ' · ' + esc(val(f, 'MED')) : ''}</div></td>
           ${ts.map(s => { const q = stockDe(id, s); return `<td class="stock ${q ? '' : 'cero'} ${s === S.sede ? 'mia' : ''}">${q}${tr[s] ? `<span class="transito" title="En tránsito hacia ${esc(s)}">+${tr[s]} en camino</span>` : ''}</td>`; }).join('')}
           ${costos ? `<td class="num">$ ${usd(val(f, 'C1'))}<div class="det">$ ${usd(val(f, 'C2'))}</div></td>` : ''}
           <td>${preciosHtml(val(f, 'P1'), p2De(f))}</td>
@@ -101,6 +101,7 @@ async function fichaArticulo(ci) {
     return `<div class="item-card" style="--c:${esc(it.color)}">
       <div class="fila">${provTag(it.proveedor, true)}<span class="mono"><b>${esc(it.codigoProveedor)}</b></span>${it.activo ? '' : '<span class="est ANULADO">Inactivo</span>'}
         <div class="espacio"></div>
+        ${botonFotos(it.id)}
         ${puede('kardex') ? `<button class="btn chico" data-kdx="${it.id}">${ico('libro')} Kárdex</button>` : ''}
         ${puede('traslado_emitir') ? `<button class="btn chico" data-tr="${it.id}" title="Agregar a traslado">${ico('camion')}</button>` : ''}
         ${editar ? `<button class="btn chico" data-ed="${it.id}">${ico('lapiz')} Editar</button>` : ''}</div>

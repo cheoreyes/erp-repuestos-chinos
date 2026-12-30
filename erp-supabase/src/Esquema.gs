@@ -165,6 +165,8 @@ const TABLAS = {
                     'IVA_BS', 'TOTAL_BS'],
   // Entrega 14: pagos de proveedores (abonos de CxP en Bs) cruzados con facturas de compra del libro fiscal.
   FISCAL_CXP_PAGOS: ['ID', 'FECHA', 'COMPRA_ID', 'ABONO_ID', 'PROVEEDOR', 'MONTO_BS', 'USUARIO', 'ESTADO', 'ANULADO_POR'],
+  // Entrega 17: fotos de los artículos (el archivo está en Supabase Storage, carpeta «fotos»).
+  FOTOS:           ['ID', 'ITEM_ID', 'RUTA', 'FECHA', 'USUARIO', 'ACTIVO'],
 };
 
 // Columnas que deben guardarse como texto (códigos con ceros o espacios).
@@ -203,6 +205,7 @@ const COLUMNAS_TEXTO = {
   FISCAL_EQUIV: ['RIF', 'CODIGO_INTERNO', 'CODIGO'],
   FISCAL_COMPRAS: ['RIF', 'NUMERO', 'PROVEEDOR', 'FACTURA', 'PERIODO'],
   FISCAL_CXP_PAGOS: ['PROVEEDOR'],
+  FOTOS: ['RUTA'],
   GASTOS: ['NUMERO', 'DOCUMENTO', 'PERIODO', 'VENCE'],
   GASTOS_PAGOS: ['REFERENCIA'],
   PRESTAMOS: ['NUMERO'],
@@ -311,6 +314,7 @@ const CONFIG_INICIAL = [
   ['TASA_API_URL', 'https://ve.dolarapi.com/v1/dolares/oficial', 'Servicio para obtener la tasa BCV automáticamente'],
   ['CEDULA_APP_ID', '', 'Consulta de cédulas (cedula.com.ve): APP-ID de la cuenta. Vacío = no se consulta y el nombre se escribe a mano'],
   ['CEDULA_TOKEN', '', 'Consulta de cédulas (cedula.com.ve): token de la cuenta. No se muestra después de guardarlo'],
+  ['REDONDEO_ENTERO', 'NO', 'SI = el total de cada venta, presupuesto y pedido sube al dólar entero siguiente (Precio 1 y Precio 2 por separado, ej. $ 10,35 → $ 11); la diferencia se reparte en % entre los artículos'],
   ['AJUSTE_AUTOAPROBAR', 'NO', 'SI = quien tiene permiso de aprobar puede aprobar sus propios ajustes (el administrador siempre puede)'],
   ['PERMITIR_STOCK_NEGATIVO', 'NO', 'SI = se puede vender (facturar) sin existencia y la existencia queda en negativo. NO = solo se vende lo que hay en la tienda'],
   ['DIAS_CREDITO_PROVEEDOR', '30', 'Días de crédito por defecto en compras a crédito'],

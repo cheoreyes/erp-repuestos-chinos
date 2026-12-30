@@ -124,6 +124,8 @@ function listarLotes(token, filtro) {
   return lotes_(ses, filtro);
 }
 
+function loteClave_(cuentaId) { return 'CUENTA:' + (num_(cuentaId) || 0); }
+
 function lotes_(ses, filtro) {
   filtro = filtro || {};
   const desde = filtro.desde || diaISO_(sumarDias_(new Date(), -60));
@@ -140,29 +142,45 @@ function lotes_(ses, filtro) {
       if (!visibleSede_(ses, sede) || (filtro.sede && sede !== filtro.sede)) return;
       const dia = diaISO_(p.FECHA);
       if (dia < desde || dia > hasta) return;
-      const terminal = txt_(p.TERMINAL).toUpperCase();
-      const k = sede + '|' + terminal + '|' + dia;
-      const l = lotes[k] = lotes[k] || { clave: k, sede: sede, terminal: terminal, fecha: dia, monto: 0, usd: 0, n: 0,
-        cuenta: puntos[terminal] ? puntos[terminal].cuenta : '', cuentaId: puntos[terminal] ? puntos[terminal].cuentaId : 0 };
+      // E17: un lote por tienda, día y cuenta que abona (todos los terminales de esa cuenta juntos: el banco abona el total del día).
+      const terminal = txt_(p.TERMINAL).toUpperCase(), pv = puntos[terminal];
+      const ck = loteClave_(pv ? pv.cuentaId : 0), k = sede + '|' + ck + '|' + dia;
+      const l = lotes[k] = lotes[k] || { clave: k, sede: sede, lote: ck, terminales: [], porTerminal: {}, fecha: dia, monto: 0, usd: 0, n: 0,
+        cuenta: pv ? pv.cuenta : '', cuentaId: pv ? pv.cuentaId : 0 };
+      if (l.terminales.indexOf(terminal) < 0) l.terminales.push(terminal);
+      l.porTerminal[terminal] = (l.porTerminal[terminal] || 0) + num_(p.MONTO);
       l.monto += num_(p.MONTO); l.usd += num_(p.MONTO_USD); l.n++;
     });
   });
+  // Liquidaciones: las nuevas se guardan por lote (CUENTA:id); las de antes, por terminal, se suman al lote de su cuenta.
   const liq = {};
   Repo.filas('LIQUIDACIONES').forEach(function (x) {
     if (x.ESTADO !== 'ACTIVA') return;
-    liq[txt_(x.SEDE) + '|' + txt_(x.TERMINAL) + '|' + txt_(x.FECHA_LOTE)] = x;
+    const t = txt_(x.TERMINAL).toUpperCase(), ck = /^CUENTA:/.test(t) ? t : loteClave_(puntos[t] ? puntos[t].cuentaId : num_(x.CUENTA_ID));
+    const k = txt_(x.SEDE) + '|' + ck + '|' + txt_(x.FECHA_LOTE);
+    const a = liq[k] = liq[k] || { ids: [], MONTO_LOTE: 0, MONTO_LIQUIDADO: 0, COMISION: 0, x: x };
+    a.ids.push(num_(x.ID)); a.MONTO_LOTE += num_(x.MONTO_LOTE); a.MONTO_LIQUIDADO += num_(x.MONTO_LIQUIDADO); a.COMISION += num_(x.COMISION);
   });
   const hoy = diaISO_(new Date());
   const tolPct = num_(config_('PDV_TOLERANCIA_PCT', '0.1')), diasAviso = num_(config_('PDV_DIAS_AVISO', '2'));
   const orden = { PENDIENTE: 0, DIFERENCIA: 1, LIQUIDADO: 2 };
+  const cajaAbierta = {};
   return Object.keys(lotes).map(function (k) {
-    const l = lotes[k], x = liq[k], pv = puntos[l.terminal];
+    const l = lotes[k], a = liq[k];
     l.monto = redondear_(l.monto); l.usd = redondear_(l.usd);
-    l.abierto = l.fecha === hoy;
-    l.comisionPct = pv ? pv.comisionPct : 0;
-    if (x) {
-      const lote = num_(x.MONTO_LOTE), liquidado = num_(x.MONTO_LIQUIDADO);
-      l.liquidacion = { id: num_(x.ID), montoLote: lote, liquidado: liquidado, comision: num_(x.COMISION),
+    l.terminales.sort();
+    l.terminal = l.terminales.join(', ');
+    // Abierto mientras la caja de la tienda siga abierta ese día; al cerrar la caja queda «Cerrado: por liquidar».
+    if (cajaAbierta[l.sede] === undefined) cajaAbierta[l.sede] = !!cajaAbiertaSede_(l.sede);
+    l.abierto = l.fecha === hoy && cajaAbierta[l.sede];
+    l.cerradoHoy = l.fecha === hoy && !l.abierto;
+    // Comisión esperada: la de cada terminal sobre lo cobrado en él.
+    const neto = Object.keys(l.porTerminal).reduce(function (s, t) { return s + l.porTerminal[t] * (1 - (puntos[t] ? puntos[t].comisionPct : 0) / 100); }, 0);
+    l.comisionPct = l.monto ? redondear_((1 - neto / l.monto) * 100, 4) : 0;
+    delete l.porTerminal;
+    if (a) {
+      const x = a.x, lote = redondear_(a.MONTO_LOTE), liquidado = redondear_(a.MONTO_LIQUIDADO);
+      l.liquidacion = { id: a.ids[0], ids: a.ids, montoLote: lote, liquidado: liquidado, comision: redondear_(a.COMISION),
         fecha: diaTxt_(x.FECHA_LIQUIDACION), referencia: txt_(x.REFERENCIA), usuario: txt_(x.USUARIO), gastoId: num_(x.GASTO_ID) };
       l.cambio = Math.abs(l.monto - lote) > TOL_CAJA;
       l.esperado = redondear_(lote * (1 - l.comisionPct / 100));
@@ -179,7 +197,7 @@ function lotes_(ses, filtro) {
     const e = filtro.estado;
     return !e || (e === 'CONCILIADO' ? l.estado !== 'PENDIENTE' : l.estado === e);
   }).sort(function (a, b) {
-    return orden[a.estado] - orden[b.estado] || (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : a.terminal < b.terminal ? -1 : 1);
+    return orden[a.estado] - orden[b.estado] || (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : a.cuenta < b.cuenta ? -1 : 1);
   });
 }
 
@@ -191,7 +209,7 @@ function gastoComisionPdv_(ses, x) {
   const m = montoMoneda_('BS', x.comision, tasa);
   const zona = zonaDeSede_(x.sede);
   const r = crearGasto_(ses, { zona: zona, cuenta: cg, reparto: repartoGasto_(zona, [{ sede: x.sede, pct: 100 }]),
-    descripcion: 'Comisión punto de venta ' + x.terminal + ' · lote ' + x.fechaLote.split('-').reverse().join('/'),
+    descripcion: 'Comisión punto de venta ' + x.terminal + ' · total del día ' + x.fechaLote.split('-').reverse().join('/'),
     beneficiario: txt_(x.cuenta).toUpperCase(), documento: txt_(x.referencia).toUpperCase(), fecha: x.fecha,
     moneda: 'BS', montoMoneda: m.montoMoneda, tasa: m.tasa, montoUsd: m.montoUsd, vence: x.fecha, origen: 'PDV',
     pago: { cuentaId: 0, cuenta: 'Descontada por el banco' + (x.cuenta ? ' (' + x.cuenta + ')' : ''), moneda: 'BS', montoMoneda: m.montoMoneda,
@@ -199,29 +217,30 @@ function gastoComisionPdv_(ses, x) {
   return r.id;
 }
 
-/** Registra lo que el banco abonó por un lote. d = {sede, terminal, fecha (aaaa-mm-dd), liquidado (Bs), fechaLiquidacion, referencia}. */
+/** Registra lo que el banco abonó por un lote (el total del día de una cuenta). d = {sede, lote (CUENTA:id) o terminal (cualquiera del lote), fecha (aaaa-mm-dd), liquidado (Bs), fechaLiquidacion, referencia}. */
 function liquidarLote(token, d) {
   const ses = sesion_(token);
   exigir_(ses, 'bancos');
   d = d || {};
-  const sede = txt_(d.sede), terminal = txt_(d.terminal).toUpperCase(), fecha = txt_(d.fecha);
+  const sede = txt_(d.sede), cual = txt_(d.lote || d.terminal).toUpperCase(), fecha = txt_(d.fecha);
   exigirSede_(ses, sede);
   ses.sede = sede;
   const liquidado = redondear_(num_(d.liquidado));
   if (!(liquidado > 0)) throw new Error('Indica el monto que abonó el banco.');
   asegurarConciliacion_();
   return conLock_(function () {
-    const l = lotes_(ses, { sede: sede, desde: fecha, hasta: fecha }).find(function (x) { return x.terminal === terminal; });
-    if (!l) throw new Error('No hay cobros del terminal ' + terminal + ' el ' + fecha + '.');
+    const l = lotes_(ses, { sede: sede, desde: fecha, hasta: fecha }).find(function (x) { return x.lote === cual || x.terminal === cual || x.terminales.indexOf(cual) >= 0; });
+    if (!l) throw new Error('No hay cobros por punto de venta (' + cual + ') el ' + fecha + '.');
+    const terminal = l.terminal;
     if (l.estado !== 'PENDIENTE') throw new Error('Ese lote ya está liquidado.');
     if (liquidado > l.monto + TOL_CAJA) throw new Error('El banco no puede abonar más que el lote (Bs ' + l.monto.toFixed(2) + '). Revisa el monto.');
     const fl = d.fechaLiquidacion ? new Date(d.fechaLiquidacion + 'T12:00:00') : new Date();
     const id = Repo.siguiente('LIQUIDACION');
     const comision = redondear_(l.monto - liquidado);
     const gastoId = gastoComisionPdv_(ses, { sede: sede, terminal: terminal, fechaLote: fecha, fecha: diaISO_(fl), comision: comision, cuenta: l.cuenta, referencia: d.referencia });
-    Repo.insertar('LIQUIDACIONES', [{ ID: id, SEDE: sede, TERMINAL: terminal, FECHA_LOTE: fecha, CUENTA_ID: l.cuentaId || '', MONTO_LOTE: l.monto,
+    Repo.insertar('LIQUIDACIONES', [{ ID: id, SEDE: sede, TERMINAL: l.lote, FECHA_LOTE: fecha, CUENTA_ID: l.cuentaId || '', MONTO_LOTE: l.monto,
       MONTO_LIQUIDADO: liquidado, COMISION: comision, FECHA_LIQUIDACION: fl, REFERENCIA: txt_(d.referencia).toUpperCase(), USUARIO: ses.usuario, ESTADO: 'ACTIVA', GASTO_ID: gastoId }]);
-    auditar_(ses, 'BANCOS', 'LIQUIDACION', terminal + ' ' + fecha, { lote: l.monto, liquidado: liquidado, comision: comision, gasto: gastoId });
+    auditar_(ses, 'BANCOS', 'LIQUIDACION', (l.cuenta || 'sin cuenta') + ' ' + fecha, { terminales: terminal, lote: l.monto, liquidado: liquidado, comision: comision, gasto: gastoId });
     const dif = l.comisionPct ? redondear_(liquidado - l.esperado) : 0;
     return { id: id, comision: comision, comisionPct: l.monto ? redondear_(comision / l.monto * 100) : 0, esperado: l.esperado, diferencia: dif,
       conDiferencia: Math.abs(dif) > Math.max(1, l.monto * num_(config_('PDV_TOLERANCIA_PCT', '0.1')) / 100), gasto: !!gastoId };
@@ -238,7 +257,7 @@ function anularLiquidacion(token, id) {
     exigirNoConciliado_(['LQ:' + num_(x.ID)]);
     ses.sede = txt_(x.SEDE);
     Repo.actualizar('LIQUIDACIONES', x._fila, { ESTADO: 'ANULADA', ANULADA_POR: ses.usuario });
-    if (num_(x.GASTO_ID)) anularGastoInterno_(ses, num_(x.GASTO_ID), 'Liquidación del lote ' + txt_(x.TERMINAL) + ' ' + txt_(x.FECHA_LOTE) + ' anulada');
+    if (num_(x.GASTO_ID)) anularGastoInterno_(ses, num_(x.GASTO_ID), 'Liquidación del lote de puntos de venta ' + txt_(x.SEDE) + ' ' + txt_(x.FECHA_LOTE) + ' anulada');
     auditar_(ses, 'BANCOS', 'ANULAR_LIQUIDACION', txt_(x.TERMINAL) + ' ' + txt_(x.FECHA_LOTE), { liquidado: num_(x.MONTO_LIQUIDADO) });
     return true;
   });
@@ -451,7 +470,7 @@ function movimientosCuentas_(ids) {
   });
   Repo.filas('LIQUIDACIONES').forEach(function (x) {
     if (txt_(x.ESTADO) === 'ANULADA') return;
-    add(x.CUENTA_ID, x.FECHA_LIQUIDACION, 'PUNTO_VENTA', txt_(x.TERMINAL), 'Lote ' + txt_(x.SEDE) + ' ' + isoDia_(x.FECHA_LOTE), num_(x.MONTO_LIQUIDADO), 'BS', { clave: 'LQ:' + num_(x.ID), ref: x.REFERENCIA });
+    add(x.CUENTA_ID, x.FECHA_LIQUIDACION, 'PUNTO_VENTA', /^CUENTA:/.test(txt_(x.TERMINAL)) ? 'PDV ' + txt_(x.SEDE) : txt_(x.TERMINAL), 'Lote ' + txt_(x.SEDE) + ' ' + isoDia_(x.FECHA_LOTE), num_(x.MONTO_LIQUIDADO), 'BS', { clave: 'LQ:' + num_(x.ID), ref: x.REFERENCIA });
   });
   Repo.filas('CAJA_MOV').forEach(function (x) {
     if (txt_(x.ESTADO) !== 'ACTIVO' || txt_(x.DESTINO) !== 'CAJA_MAYOR') return;
@@ -499,7 +518,7 @@ function movimientosCuentas_(ids) {
         const cands = receptoras.filter(function (c) { return c.recibe.indexOf(m.tipo) >= 0 && (!c.zona || c.zona === zona) && c.moneda === m.moneda; });
         let c = cands[0];
         const escrita = txt_(x.CUENTA).toUpperCase();
-        if (escrita && cands.length > 1) c = cands.find(function (k) { return [k.nombre, k.numero, k.alias, k.titular].some(function (v) { v = txt_(v).toUpperCase(); return v && (escrita.indexOf(v) >= 0 || v.indexOf(escrita) >= 0); }); }) || c;
+        if (escrita && cands.length > 1) c = cands.find(function (k) { return txt_(k.nombre).toUpperCase() === escrita; }) || cands.find(function (k) { return [k.nombre, k.numero, k.alias, k.titular].some(function (v) { v = txt_(v).toUpperCase(); return v && (escrita.indexOf(v) >= 0 || v.indexOf(escrita) >= 0); }); }) || c;
         if (c) add(c.id, x.FECHA, 'COBRO', x.NUMERO, m.nombre + ' · ' + txt_(x.SEDE) + (x.REFERENCIA ? ' · ref. ' + txt_(x.REFERENCIA) : ''), num_(x.MONTO), m.moneda, { clave: 'PG:' + num_(x.ID), ref: x.REFERENCIA });
       });
     });
