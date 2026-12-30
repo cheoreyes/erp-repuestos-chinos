@@ -1,0 +1,87 @@
+nombre,color,reposicion,aplica_implicito,implicito,margen_1,margen_2,iva_venta,activo
+KEN,#2563b8,0.9,true,1.15,1.5,1.5,1.16,true
+JUANGAO,#0f766e,1,true,1.15,1.4,1.4,1.16,true
+AUTOFRANCE,#b45309,1.15,false,1,1.5,1.5,1.16,true
+KUANG D,#7c3aed,1,true,1.15,1.5,1.5,1.16,true
+KUANG C,#be185d,1,true,1.15,1.5,1.5,1.16,true
+QR,#15803d,1,false,1,1.5,1.5,1.16,true
+4K,#c2410c,1,true,1.15,1.5,1.5,1.16,true
+JL DIESEL,#0369a1,1,true,1.15,1.5,1.5,1.16,true
+JAC MOTORS,#a16207,1,false,1,1.5,1.5,1.16,true
+HAMMER,#4338ca,1,false,1,1.25,1.25,1,true
+SHELL,#b91c1c,1,true,1.15,1.25,1.25,1,true
+H&C,#475569,1,true,1.15,1.5,1.5,1.16,true
+RTC,#2563b8,1,false,1,1.5,1.5,1.16,true
+TRANSVICTORIA,#0f766e,1,false,1,1.5,1.5,1.16,true
+CHINOS,#b45309,1,false,1,1.5,1.5,1.16,true
+CHERY,#7c3aed,1,false,1,1.5,1.5,1.16,true
+GONHER,#be185d,1,true,1.15,1.25,1.25,1,true
+GREKIS,#15803d,1,false,1,1.6,1.6,1.16,true
+DUNCAN,#c2410c,1,false,1,1.25,1.25,1,true
+DISDENSO,#0369a1,1,false,1,1.5,1.5,1.16,true
+SQ,#a16207,1,false,1,1.5,1.5,1.16,true
+FC,#4338ca,1,false,1,1.5,1.5,1.16,true
+SKY,#b91c1c,1,true,1.15,1.25,1.25,1,true
+CHRONUS,#475569,1,false,1,1.25,1.25,1,true
+VC AUTOPARTS,#2563b8,1,false,1,1.5,1.5,1.16,true
+TRACTOCAMIONES,#0f766e,1,false,1,1.5,1.5,1.16,true
+LAURELES,#b45309,1,false,1,1.5,1.5,1.16,true
+GAMA,#7c3aed,1,false,1,1.5,1.5,1.16,true
+CORPOASIA,#be185d,1,false,1,1.5,1.5,1.16,true
+FRACO,#15803d,1,true,1.15,1.5,1.5,1.16,true
+NA,#c2410c,1,false,1,1.5,1.5,1.16,true
+PENDIENTE,#0369a1,1,false,1,1.5,1.5,1.16,true
+WIX,#a16207,1,false,1,1.5,1.5,1.16,true
+DSK,#4338ca,1,false,1,1.5,1.5,1.16,true
+LA BARRACA,#b91c1c,1,false,1,1.5,1.5,1.16,true
+SHEIN,#475569,1,false,1,1.5,1.5,1.16,true
+LULU,#2563b8,1,false,1,1.5,1.5,1.16,true
+MIGUEL ORIENTE,#0f766e,1,false,1,1.5,1.5,1.16,true
+LOCAL,#b45309,1,false,1,1.5,1.5,1.16,true
+GENERICO,#7c3aed,1,false,1,1.5,1.5,1.16,true
+VARIOS,#be185d,1,false,1,1.5,1.5,1.16,true
+TEKUN,#15803d,1,false,1,1.5,1.5,1.16,true
+FERRE,#c2410c,1,false,1,1.5,1.5,1.16,true
+LYC,#0369a1,1,false,1,1.5,1.5,1.16,true
+PINO,#a16207,1,false,1,1.5,1.5,1.16,true
+LF,#4338ca,1,false,1,1.5,1.5,1.16,true
+PARADISE,#b91c1c,1,false,1,1.5,1.5,1.16,true
+MTV,#475569,1,false,1,1.5,1.5,1.16,true
+RORICA,#2563b8,1,false,1,1.5,1.5,1.16,true
+PRESTONE,#0f766e,1,false,1,1.5,1.5,1.16,true
+BANDO,#b45309,1,false,1,1.5,1.5,1.16,true
+LS,#7c3aed,1,false,1,1.5,1.5,1.16,true
+CROIX,#be185d,1,false,1,1.5,1.5,1.16,true
+CARS TRANSFORMATIONS,#15803d,1,false,1,1.5,1.5,1.16,true
+ZONA REPUESTOS,#c2410c,1,false,1,1.5,1.5,1.16,true
+AKSU,#0369a1,1,false,1,1.5,1.5,1.16,true
+MEGA GREY,#a16207,1,false,1,1.5,1.5,1.16,true
+BQTO,#4338ca,1,false,1,1.5,1.5,1.16,true
+KUANG,#b91c1c,1,false,1,1.5,1.5,1.16,true
+ATHAN,#475569,1,false,1,1.5,1.5,1.16,true
+ORIENTE,#0f766e,1,false,1,1.5,1.5,1.16,true
+TODO JAC,#b45309,1,false,1,1.5,1.5,1.16,true
+DVL,#7c3aed,1,true,1.15,1.5,1.5,1.16,true
+NYC,#be185d,1,true,1.15,1.5,1.5,1.16,true
+PANINI,#15803d,1,false,1,1.25,1.25,1,true
+RUSHMORE,#c2410c,1,true,1.15,1.5,1.5,1.16,true
+OBELISCO,#0369a1,1,true,1.15,1.5,1.5,1.16,true
+VENOCO,#a16207,1,true,1.15,1.25,1.25,1,true
+OSRAM,#4338ca,1,true,1.15,1.4,1.4,1.16,true
+SUPERAUTO,#b91c1c,1,true,1.15,1.5,1.5,1.16,true
+QUALID,#475569,1,false,1,1.25,1.25,1,true
+SIN PROVEEDOR,#2563b8,1,false,1,1,1,1,true
+MIGUELORIENTE,#0f766e,1,false,1,1,1,1,true
+PROV PRUEBA,#7c3aed,1,true,1.2,1.5,1.5,1,true
+PROV VENTAS,#0f766e,1,true,1.1,1.5,1.5,1,true
+PROV CXP,#b45309,1,false,1,1,1,1,true
+JIAMEI,#15803d,1,false,1,1,1,1,true
+JIAMEI JAC,#c2410c,1,false,1,1,1,1,true
+TODOPARASUJAC,#0369a1,1,false,1,1,1,1,true
+PROV NOTA,#0f766e,1,true,1.2,1.5,1.5,1,true
+PROV ANTICIPO,#9333ea,1,false,1,1.5,1.5,1,true
+PROV PED,#7c3aed,1,false,1,1,1,1,true
+PROV ALT,#0369a1,1,false,1,1,1,1,true
+KEN T,#2563b8,1,false,1,1,1,1,true
+KUANG T,#7c3aed,1,false,1,1,1,1,true
+JUANGAO T,#0f766e,1,false,1,1,1,1,true

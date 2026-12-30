@@ -1,0 +1,646 @@
+<script>
+/* ERP Repuestos Chinos v3.2 — Gastos (registro con reparto entre tiendas, por pagar, conciliación, indicadores, fijos, catálogo,
+   importación del histórico), Préstamos recibidos y dados, y el resumen consolidado de cuentas por pagar. */
+'use strict';
+
+const NAT_TXT = { OPERATIVO: 'Operativo', FINANCIERO: 'Financiero', PERSONAL: 'Personal / socios', INVERSION: 'Inversión', POR_COBRAR: 'Prestado (por cobrar)', TERCEROS: 'Por cuenta de clientes' };
+const EST_GASTO = { PENDIENTE: 'Por pagar', PAGADO: 'Pagado', ANULADO: 'Anulado', VENCIDO: 'Vencido', POR_VENCER: 'Por vencer' };
+const ORIGEN_GASTO = { MANUAL: '', CAJA: 'Caja', FIJO: 'Fijo', PRESTAMO: 'Préstamo', IMPORTACION: 'Histórico' };
+const fISO = s => s ? String(s).split('-').reverse().join('/') : '';
+
+async function datosGastosUi(forzar) {
+  if (!S.dg || forzar) S.dg = await call('datosGastos');
+  if (S.gsZona === undefined) S.gsZona = '';
+  return S.dg;
+}
+const sedesZona = z => S.dg.sedes.filter(s => s.zona === z);
+const nombreZonaG = c => ((S.dg && S.dg.zonas.find(z => z.codigo === c)) || { nombre: c || 'Todas' }).nombre;
+const opcCuentasGasto = (sel, soloActivas) => Object.keys(NAT_TXT).map(n => {
+  const l = S.dg.cuentasGasto.filter(c => c.naturaleza === n && (!soloActivas || c.activa || c.id === sel));
+  return l.length ? `<optgroup label="${esc(NAT_TXT[n])}">${l.map(c => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('')}</optgroup>` : '';
+}).join('');
+const opcCuentasEmpresa = (zona, sel) => S.dg.cuentasEmpresa.filter(c => !c.zona || !zona || c.zona === zona)
+  .map(c => `<option value="${c.id}" data-m="${c.moneda}" ${c.id === sel ? 'selected' : ''}>${esc(c.nombre)} · ${c.moneda === 'USD' ? '$' : 'Bs'}</option>`).join('');
+const estGasto = g => `<span class="est ${g.alerta === 'PAGADO' ? 'OK' : g.alerta}">${EST_GASTO[g.alerta] || g.alerta}</span>`;
+
+/* ─────────── Gastos ─────────── */
+async function vGastos(v, tab) {
+  let d;
+  try { d = await conCarga(datosGastosUi()); } catch (e) { return fallo(e); }
+  const tabs = [['listado', 'Gastos'], ['porpagar', 'Por pagar'], ['conc', 'Conciliación'], ['ind', 'Indicadores'], ['fijos', 'Gastos fijos'],
+    d.catalogo && ['catalogo', 'Categorías y cuentas'], puede('config') && ['importar', 'Importar histórico']].filter(Boolean);
+  tab = tab || S.gsTab || 'listado';
+  if (!tabs.some(t => t[0] === tab)) tab = 'listado';
+  S.gsTab = tab;
+  v.innerHTML = `<div class="cabecera"><div><h2>Gastos</h2><small>Gastos de las tiendas en dólares. Los compartidos se reparten entre las tiendas de la zona según su %.</small></div>
+      <div class="espacio"></div>
+      <div class="segmento" id="gsZonas"><button data-z="" class="${!S.gsZona ? 'activo' : ''}">Todas</button>${d.zonas.map(z => `<button data-z="${esc(z.codigo)}" class="${z.codigo === S.gsZona ? 'activo' : ''}" title="${esc(z.sedes.join(' + '))}">${esc(z.nombre)}</button>`).join('')}</div>
+      <button class="btn verde" id="gsNuevo">${ico('mas')} Registrar gasto</button></div>
+    <div class="tabs">${tabs.map(t => `<button data-t="${t[0]}" class="${tab === t[0] ? 'activo' : ''}">${t[1]}</button>`).join('')}</div><div id="gsCont"></div>`;
+  const recargar = () => vGastos(v, S.gsTab);
+  $$('#gsZonas button').forEach(b => b.onclick = () => { S.gsZona = b.dataset.z; recargar(); });
+  $$('.tabs button', v).forEach(b => b.onclick = () => vGastos(v, b.dataset.t));
+  $('#gsNuevo').onclick = () => dialogoGasto({}, recargar);
+  ({ listado: gsListado, porpagar: gsPorPagar, conc: gsConciliacion, ind: gsIndicadores, fijos: gsFijos, catalogo: gsCatalogo, importar: gsImportar })[tab](recargar);
+}
+
+/** Inputs del reparto (% por tienda de la zona). */
+function repartoHtml(zona, rep) {
+  const ss = sedesZona(zona);
+  if (!ss.length) return '<p class="det">Elige la zona.</p>';
+  return `<div class="fila-form">${ss.map(s => {
+    const r = rep ? rep.find(x => x.sede === s.codigo) : null;
+    return `<label>${esc(s.nombre)} %<input type="number" min="0" max="100" step="0.01" data-rp="${s.codigo}" value="${r ? r.pct : rep ? 0 : s.pctGastos}"></label>`;
+  }).join('')}<span class="det" id="rpSuma"></span></div>
+  <div class="det">${ss.map(s => `<a href="#" data-solo="${s.codigo}">solo ${esc(s.nombre)}</a>`).join(' · ')} · <a href="#" data-def>% de cada tienda</a></div>`;
+}
+function enlazarReparto(cont, zona) {
+  const suma = () => { const t = $$('[data-rp]', cont).reduce((s, i) => s + (Number(i.value) || 0), 0); const e = $('#rpSuma', cont); e.textContent = `Suma ${usd(t, 2)} %`; e.classList.toggle('error', Math.abs(t - 100) > 0.05); };
+  $$('[data-rp]', cont).forEach(i => i.oninput = suma);
+  $$('[data-solo]', cont).forEach(a => a.onclick = e => { e.preventDefault(); $$('[data-rp]', cont).forEach(i => { i.value = i.dataset.rp === a.dataset.solo ? 100 : 0; }); suma(); });
+  $$('[data-def]', cont).forEach(a => a.onclick = e => { e.preventDefault(); $$('[data-rp]', cont).forEach(i => { i.value = (sedesZona(zona).find(s => s.codigo === i.dataset.rp) || {}).pctGastos || 0; }); suma(); });
+  suma();
+}
+const leerReparto = cont => $$('[data-rp]', cont).map(i => ({ sede: i.dataset.rp, pct: Number(i.value) || 0 })).filter(x => x.pct > 0);
+
+function dialogoGasto(pre, alTerminar) {
+  const d = S.dg;
+  const zona = pre.zona || S.gsZona || (d.zonas.find(z => z.sedes.includes(S.sede)) || d.zonas[0] || {}).codigo;
+  abrirModal(`<h2>Registrar gasto</h2><p class="sub">En dólares o en bolívares (se guarda el equivalente en $ a la tasa). Si aún no se paga, queda por pagar con su vencimiento.</p>
+    <form id="fGs" style="margin-top:12px">
+      <div class="grid3">
+        <label>Zona<select name="zona">${d.zonas.map(z => `<option value="${z.codigo}" ${z.codigo === zona ? 'selected' : ''}>${esc(z.nombre)}</option>`).join('')}</select></label>
+        <label>Fecha<input name="fecha" type="date" value="${hoyISO()}" max="${hoyISO()}"></label>
+        <label>Cuenta de gasto<select name="cuentaGastoId" required><option value="">— Selecciona —</option>${opcCuentasGasto(pre.cuentaGastoId, true)}</select></label>
+        <label style="grid-column:span 2">Descripción<input name="descripcion" required minlength="3" placeholder="Ej. alquiler de diciembre"></label>
+        <label>Beneficiario (opcional)<input name="beneficiario"></label>
+        <label>Moneda<select name="moneda"><option value="USD">Dólares</option><option value="BS">Bolívares</option></select></label>
+        <label>Monto<input name="monto" type="number" min="0.01" step="0.01" required></label>
+        <label id="gsTasaL" class="oculto">Tasa<input name="tasa" type="number" min="0" step="0.0001" value="${d.tasa || ''}"></label>
+        <label>Documento o factura (opcional)<input name="documento"></label></div>
+      <h3 style="margin-top:12px">Reparto entre las tiendas</h3><div id="gsRep"></div>
+      <h3 style="margin-top:12px">Pago</h3>
+      <div class="segmento" id="gsPg"><button type="button" data-p="1" class="activo">Ya está pagado</button><button type="button" data-p="0">Queda por pagar</button></div>
+      <div class="grid3" id="gsPago" style="margin-top:8px">
+        <label>Pagado desde<select name="cuentaId"><option value="">— Cuenta de la empresa —</option>${opcCuentasEmpresa(zona)}</select></label>
+        <label>Referencia (opcional)<input name="referencia"></label><span class="det" id="gsEq"></span></div>
+      <div class="grid3 oculto" id="gsPend" style="margin-top:8px"><label>Vence<input name="vence" type="date" value="${hoyISO()}"></label></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Registrar gasto</button></div></form>`, 880);
+  const f = $('#fGs');
+  let pagado = true;
+  const pintarRep = () => { $('#gsRep').innerHTML = repartoHtml(f.zona.value); enlazarReparto($('#gsRep'), f.zona.value); };
+  const eq = () => {
+    $('#gsTasaL').classList.toggle('oculto', f.moneda.value !== 'BS');
+    const m = Number(f.monto.value) || 0, t = Number(f.tasa.value) || 0;
+    $('#gsEq').textContent = f.moneda.value === 'BS' && m && t ? `Equivale a $ ${usd(m / t)}` : '';
+  };
+  f.zona.onchange = () => { pintarRep(); f.cuentaId.innerHTML = `<option value="">— Cuenta de la empresa —</option>${opcCuentasEmpresa(f.zona.value)}`; };
+  f.moneda.onchange = eq; f.monto.oninput = eq; f.tasa.oninput = eq;
+  $$('#gsPg button').forEach(b => b.onclick = () => {
+    pagado = b.dataset.p === '1';
+    $$('#gsPg button').forEach(x => x.classList.toggle('activo', x === b));
+    $('#gsPago').classList.toggle('oculto', !pagado); $('#gsPend').classList.toggle('oculto', pagado);
+  });
+  pintarRep(); eq();
+  f.onsubmit = async e => {
+    e.preventDefault();
+    if (pagado && !f.cuentaId.value) return aviso('Indica de qué cuenta salió el pago, o marca «Queda por pagar».', 'error');
+    const o = { zona: f.zona.value, fecha: f.fecha.value, cuentaGastoId: Number(f.cuentaGastoId.value), descripcion: f.descripcion.value, beneficiario: f.beneficiario.value,
+      documento: f.documento.value, moneda: f.moneda.value, monto: Number(f.monto.value), tasa: Number(f.tasa.value) || 0, reparto: leerReparto($('#gsRep')), pagado, vence: f.vence.value };
+    if (pagado) {
+      const cta = S.dg.cuentasEmpresa.find(c => c.id === Number(f.cuentaId.value));
+      o.pago = { cuentaId: cta.id, referencia: f.referencia.value, tasa: o.moneda === 'BS' ? o.tasa : (cta.moneda === 'BS' ? S.dg.tasa : 0) };
+    }
+    try { const g = await conCarga(call('registrarGasto', o)); cerrarModal(); aviso(`Gasto ${g.numero} registrado: $ ${usd(g.monto)}${g.estado === 'PENDIENTE' ? ' por pagar' : ''}.`, 'ok'); if (alTerminar) alTerminar(); } catch (err) { fallo(err); }
+  };
+}
+
+async function detalleGasto(id, alTerminar) {
+  let g;
+  try { g = await conCarga(call('getGasto', id)); } catch (e) { return fallo(e); }
+  const editable = g.estado !== 'ANULADO' && !['CAJA', 'PRESTAMO'].includes(g.origen);
+  abrirModal(`<div class="cabecera"><div><h2>Gasto ${esc(g.numero)}</h2><small>${esc(g.categoria)} · ${esc(g.cuenta)} · ${esc(NAT_TXT[g.naturaleza] || g.naturaleza)}</small></div><div class="espacio"></div>${estGasto(g)}</div>
+    <div class="grid3" style="margin-top:8px">
+      <div><span class="det">Fecha</span><br><b>${esc(g.fecha)}</b></div><div><span class="det">Zona</span><br><b>${esc(nombreZonaG(g.zona))}</b></div>
+      <div><span class="det">Monto</span><br><b>$ ${usd(g.monto)}</b>${g.moneda === 'BS' ? `<div class="det">${bs(g.montoMoneda)} · tasa ${usd(g.tasa, 2)}</div>` : ''}</div>
+      <div style="grid-column:span 2"><span class="det">Descripción</span><br>${esc(g.descripcion)}${g.beneficiario ? `<div class="det">Beneficiario: ${esc(g.beneficiario)}</div>` : ''}${g.documento ? `<div class="det">Documento: ${esc(g.documento)}</div>` : ''}</div>
+      <div><span class="det">Saldo por pagar</span><br><b class="${g.saldo > 0.009 ? 'rojo' : ''}">$ ${usd(g.saldo)}</b>${g.estado === 'PENDIENTE' ? `<div class="det">vence ${esc(g.vence)}</div>` : ''}</div></div>
+    ${g.origen && g.origen !== 'MANUAL' ? `<p class="nota">Origen: ${esc(ORIGEN_GASTO[g.origen] || g.origen)}${g.origen === 'CAJA' ? ' — se anula desde la caja (o corrigiendo el cierre).' : g.origen === 'PRESTAMO' ? ' — se anula el pago en Préstamos.' : ''}</p>` : ''}
+    ${g.estado === 'ANULADO' ? `<p class="nota peligro">Anulado: ${esc(g.motivoAnulacion)}</p>` : ''}
+    <h3>Reparto</h3><table class="mini"><thead><tr><th>Tienda</th><th class="num">%</th><th class="num">$</th></tr></thead><tbody>${g.repartoDet.map(r => `<tr><td>${esc(r.sede)}</td><td class="num">${usd(r.pct, 2)}</td><td class="num">${usd(r.monto)}</td></tr>`).join('')}</tbody></table>
+    <h3>Pagos</h3>${g.pagos.length ? `<table class="mini"><thead><tr><th>Fecha</th><th>Cuenta</th><th class="num">Monto</th><th class="num">$</th><th>Ref.</th><th>✔</th><th></th></tr></thead><tbody>
+      ${g.pagos.map(p => `<tr class="${p.estado === 'ANULADO' ? 'tachado' : ''}"><td>${esc(p.fecha)}</td><td>${esc(p.cuenta)}</td><td class="num">${p.moneda === 'BS' ? bs(p.montoMoneda) : '$ ' + usd(p.montoMoneda)}</td>
+        <td class="num">${usd(p.monto)}</td><td>${esc(p.referencia)}</td><td>${p.conciliado ? '✔' : ''}</td>
+        <td>${p.estado === 'ACTIVO' && !['CAJA', 'PRESTAMO'].includes(p.origen) ? `<button class="btn chico" data-anp="${p.id}">Anular</button>` : p.estado === 'ANULADO' ? `<span class="det">${esc(p.motivoAnulacion)}</span>` : ''}</td></tr>`).join('')}</tbody></table>` : '<p class="det">Sin pagos.</p>'}
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
+      ${editable ? `<button class="btn rojo" id="dgAn">Anular gasto</button><button class="btn" id="dgEd">${ico('lapiz')} Corregir</button>` : ''}
+      ${g.estado === 'PENDIENTE' ? `<button class="btn verde" id="dgPg">${ico('dolar')} Pagar</button>` : ''}<button class="btn" data-cerrar>Cerrar</button></div>`, 820);
+  const fin = () => { if (alTerminar) alTerminar(); };
+  $$('#modalCuerpo [data-anp]').forEach(b => b.onclick = async () => {
+    const motivo = await pedirTexto('Anular pago', 'Motivo'); if (!motivo) return;
+    try { await conCarga(call('anularPagoGasto', { id: Number(b.dataset.anp), motivo })); aviso('Pago anulado.', 'ok'); detalleGasto(id, alTerminar); fin(); } catch (e) { fallo(e); }
+  });
+  if ($('#dgPg')) $('#dgPg').onclick = () => dialogoPagoGasto(g, () => { fin(); });
+  if ($('#dgAn')) $('#dgAn').onclick = async () => {
+    const motivo = await pedirTexto('Anular gasto ' + g.numero, 'Motivo'); if (!motivo) return;
+    try { await conCarga(call('anularGasto', { id, motivo })); cerrarModal(); aviso('Gasto anulado.', 'ok'); fin(); } catch (e) { fallo(e); }
+  };
+  if ($('#dgEd')) $('#dgEd').onclick = () => dialogoEditarGasto(g, alTerminar);
+}
+
+function dialogoPagoGasto(g, alTerminar) {
+  abrirModal(`<h2>Pagar gasto ${esc(g.numero)}</h2><p class="sub">${esc(g.descripcion)} · saldo $ ${usd(g.saldo)}</p>
+    <form id="fPg" class="grid3" style="margin-top:12px">
+      <label style="grid-column:span 2">Cuenta de la empresa<select name="cuentaId" required><option value="">— Selecciona —</option>${opcCuentasEmpresa(g.zona)}</select></label>
+      <label>Fecha<input name="fecha" type="date" value="${hoyISO()}" max="${hoyISO()}"></label>
+      <label>Monto <span id="pgMon">$</span><input name="monto" type="number" min="0.01" step="0.01" value="${g.saldo}" required></label>
+      <label id="pgTasaL" class="oculto">Tasa<input name="tasa" type="number" min="0" step="0.0001" value="${g.moneda === 'BS' ? g.tasa : S.dg.tasa}"></label>
+      <label>Referencia<input name="referencia"></label><span class="det" id="pgEq" style="grid-column:span 3"></span>
+      <div style="grid-column:span 3;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn verde">Registrar pago</button></div></form>`, 680);
+  const f = $('#fPg');
+  const mon = () => { const o = f.cuentaId.selectedOptions[0]; return o && o.dataset.m === 'BS' ? 'BS' : 'USD'; };
+  const pint = () => {
+    const bsM = mon() === 'BS';
+    $('#pgMon').textContent = bsM ? 'Bs' : '$'; $('#pgTasaL').classList.toggle('oculto', !bsM);
+    const m = Number(f.monto.value) || 0, t = Number(f.tasa.value) || 0;
+    $('#pgEq').textContent = bsM && t ? `Abona $ ${usd(m / t)} (saldo $ ${usd(g.saldo)} = ${bs(g.saldo * t)})` : '';
+  };
+  f.cuentaId.onchange = () => { if (mon() === 'BS') f.monto.value = (g.saldo * (Number(f.tasa.value) || 0)).toFixed(2); else f.monto.value = g.saldo; pint(); };
+  f.monto.oninput = pint; f.tasa.oninput = pint;
+  pint();
+  f.onsubmit = async e => {
+    e.preventDefault();
+    try {
+      const r = await conCarga(call('pagarGasto', { gastoId: g.id, cuentaId: Number(f.cuentaId.value), fecha: f.fecha.value, monto: Number(f.monto.value), tasa: Number(f.tasa.value) || 0, referencia: f.referencia.value }));
+      cerrarModal(); aviso(r.estado === 'PAGADO' ? `Gasto ${r.numero} pagado.` : `Pago registrado. Queda $ ${usd(r.saldo)}.`, 'ok'); if (alTerminar) alTerminar();
+    } catch (err) { fallo(err); }
+  };
+}
+
+function dialogoEditarGasto(g, alTerminar) {
+  abrirModal(`<h2>Corregir gasto ${esc(g.numero)}</h2><p class="sub">El monto no se cambia: si está mal, anula el gasto y regístralo de nuevo.</p>
+    <form id="fEg" style="margin-top:12px"><div class="grid3">
+      <label>Fecha<input name="fecha" type="date" value="${esc(g.fechaISO)}" max="${hoyISO()}"></label>
+      <label style="grid-column:span 2">Cuenta de gasto<select name="cuentaGastoId">${opcCuentasGasto(g.cuentaGastoId)}</select></label>
+      <label style="grid-column:span 2">Descripción<input name="descripcion" value="${esc(g.descripcion)}" required minlength="3"></label>
+      <label>Beneficiario<input name="beneficiario" value="${esc(g.beneficiario)}"></label>
+      <label>Documento<input name="documento" value="${esc(g.documento)}"></label>
+      ${g.estado === 'PENDIENTE' ? `<label>Vence<input name="vence" type="date" value="${esc(g.venceISO)}"></label>` : ''}</div>
+      <h3 style="margin-top:12px">Reparto</h3><div id="egRep"></div>
+      <label style="margin-top:10px;display:block">Motivo de la corrección<input name="motivo" required minlength="5"></label>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Guardar</button></div></form>`, 820);
+  $('#egRep').innerHTML = repartoHtml(g.zona, g.repartoDet);
+  enlazarReparto($('#egRep'), g.zona);
+  $('#fEg').onsubmit = async e => {
+    e.preventDefault();
+    const f = e.target;
+    const cambios = { fecha: f.fecha.value, cuentaGastoId: Number(f.cuentaGastoId.value), descripcion: f.descripcion.value, beneficiario: f.beneficiario.value, documento: f.documento.value, reparto: leerReparto($('#egRep')) };
+    if (f.vence) cambios.vence = f.vence.value;
+    try { await conCarga(call('editarGasto', { id: g.id, motivo: f.motivo.value, cambios })); cerrarModal(); aviso('Gasto corregido.', 'ok'); if (alTerminar) alTerminar(); } catch (err) { fallo(err); }
+  };
+}
+
+/** Tabla de gastos compartida por el listado y por pagar. */
+function tablaGastos(r, recargar, conPagar) {
+  if (!r.filas.length) return vacio('No hay gastos con ese filtro.', 'buscar');
+  return `<div class="tabla-cont"><table><thead><tr><th>Fecha</th><th>N.º</th><th>Categoría · cuenta</th><th>Descripción</th><th>Tiendas</th><th class="num">Monto $</th>
+    <th class="num">Saldo $</th><th>${conPagar ? 'Vence' : 'Estado'}</th><th></th></tr></thead><tbody>
+    ${r.filas.map(g => `<tr class="${g.estado === 'ANULADO' ? 'anulado' : ''}"><td>${esc(g.fecha)}</td><td class="mono">${esc(g.numero)}${ORIGEN_GASTO[g.origen] ? `<div class="det">${ORIGEN_GASTO[g.origen]}</div>` : ''}</td>
+      <td>${esc(g.categoria)}<div class="det">${esc(g.cuenta)} · ${esc(NAT_TXT[g.naturaleza] || '')}</div></td>
+      <td>${esc(g.descripcion)}${g.beneficiario ? `<div class="det">${esc(g.beneficiario)}</div>` : ''}</td><td class="det">${esc(g.reparto)}</td>
+      <td class="num"><b>${usd(g.parte)}</b>${g.parte !== g.monto ? `<div class="det">de ${usd(g.monto)}</div>` : ''}${g.moneda === 'BS' ? `<div class="det">${bs(g.montoMoneda)}</div>` : ''}</td>
+      <td class="num ${g.saldo > 0.009 ? 'rojo' : ''}">${g.saldo > 0.009 ? usd(g.saldo) : ''}</td>
+      <td>${conPagar ? `${esc(g.vence)}${g.diasParaVencer !== null ? `<div class="det ${g.diasParaVencer < 0 ? 'error' : ''}">${g.diasParaVencer < 0 ? `hace ${-g.diasParaVencer} d` : `en ${g.diasParaVencer} d`}</div>` : ''}` : estGasto(g)}</td>
+      <td style="white-space:nowrap">${conPagar && g.estado === 'PENDIENTE' ? `<button class="btn chico verde" data-pgg="${g.id}">Pagar</button>` : ''}<button class="btn chico" data-vg="${g.id}">Ver</button></td></tr>`).join('')}</tbody></table></div>
+    ${r.total > r.filas.length ? `<p class="det">Se muestran ${r.filas.length} de ${r.total}. Usa los filtros o el CSV.</p>` : ''}`;
+}
+function enlazarTablaGastos(cont, r, recargar) {
+  $$('[data-vg]', cont).forEach(b => b.onclick = () => detalleGasto(Number(b.dataset.vg), recargar));
+  $$('[data-pgg]', cont).forEach(b => b.onclick = () => dialogoPagoGasto(r.filas.find(g => g.id === Number(b.dataset.pgg)), recargar));
+}
+
+function gsListado(recargar) {
+  const hoy = hoyISO();
+  const f = S.gsF = S.gsF || { desde: hoy.slice(0, 8) + '01', hasta: '', sede: '', naturaleza: '', categoria: '', estado: '', texto: '', anulados: false };
+  const cats = [...new Set(S.dg.cuentasGasto.map(c => c.categoria))].sort();
+  const ss = S.dg.sedes.filter(s => !S.gsZona || s.zona === S.gsZona);
+  $('#gsCont').innerHTML = `<div class="panel"><div class="fila-form">
+      <label>Desde<input type="date" id="gfD" value="${esc(f.desde)}"></label><label>Hasta<input type="date" id="gfH" value="${esc(f.hasta)}"></label>
+      <label>Tienda<select id="gfS"><option value="">Todas</option>${ss.map(s => `<option value="${s.codigo}" ${s.codigo === f.sede ? 'selected' : ''}>${esc(s.nombre)}</option>`).join('')}</select></label>
+      <label>Naturaleza<select id="gfN"><option value="">Todas</option>${Object.entries(NAT_TXT).filter(([k]) => k !== 'PERSONAL' || S.dg.verPersonales).map(([k, t]) => `<option value="${k}" ${k === f.naturaleza ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label>Categoría<select id="gfC"><option value="">Todas</option>${cats.map(c => `<option ${c === f.categoria ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+      <label>Estado<select id="gfE"><option value="">Todos</option>${['PENDIENTE', 'VENCIDO', 'PAGADO', 'ANULADO'].map(k => `<option value="${k}" ${k === f.estado ? 'selected' : ''}>${EST_GASTO[k]}</option>`).join('')}</select></label></div>
+    <div class="fila-form" style="margin-top:8px"><label style="flex:2">Buscar (número, descripción, beneficiario, documento)<input id="gfX" value="${esc(f.texto)}"></label>
+      <label style="flex-direction:row;align-items:center;gap:6px;white-space:nowrap"><input type="checkbox" id="gfA" ${f.anulados ? 'checked' : ''}> Ver anulados</label>
+      <button class="btn primario" id="gfIr">Filtrar</button><button class="btn" id="gfCsv">${ico('libro')} CSV</button><button class="btn" id="gfPrn">${ico('imprimir')} Imprimir</button></div></div><div id="gfRes"></div>`;
+  let r = null;
+  const cargar = async () => {
+    Object.assign(f, { desde: $('#gfD').value, hasta: $('#gfH').value, sede: $('#gfS').value, naturaleza: $('#gfN').value, categoria: $('#gfC').value, estado: $('#gfE').value, texto: $('#gfX').value, anulados: $('#gfA').checked });
+    try { r = await conCarga(call('listarGastos', Object.assign({ zona: S.gsZona, limite: 500 }, f))); } catch (e) { return fallo(e); }
+    const t = r.totales;
+    $('#gfRes').innerHTML = `<div class="kpis"><div class="kpi"><div class="t">Total de gastos ${ico('cartera')}</div><b>$ ${usd(t.monto)}</b><div class="var">${r.total} gastos${f.sede ? ' · parte de ' + esc(f.sede) : ''}</div></div>
+        ${Object.entries(t.porNaturaleza).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k, m]) => `<div class="kpi"><div class="t">${esc(NAT_TXT[k] || k)}</div><b>$ ${usd(m)}</b></div>`).join('')}
+        <div class="kpi ${t.saldo > 0.01 ? 'ambar' : ''}"><div class="t">Por pagar ${ico('calendario')}</div><b>$ ${usd(t.saldo)}</b>${t.vencido ? `<div class="var error">vencido $ ${usd(t.vencido)}</div>` : ''}</div></div>
+      ${tablaGastos(r, recargar)}`;
+    enlazarTablaGastos($('#gfRes'), r, cargar);
+  };
+  $('#gfIr').onclick = cargar;
+  $('#gfX').onkeydown = e => { if (e.key === 'Enter') cargar(); };
+  $('#gfCsv').onclick = () => r && csvDescargar(`gastos-${S.gsZona || 'todas'}-${hoyISO()}`, [['Fecha', 'Numero', 'Zona', 'Categoria', 'Cuenta', 'Naturaleza', 'Descripcion', 'Beneficiario', 'Documento', 'Reparto', 'Moneda', 'Monto moneda', 'Tasa', 'Monto $', 'Parte $', 'Pagado $', 'Saldo $', 'Vence', 'Estado', 'Origen']]
+    .concat(r.filas.map(g => [g.fecha, g.numero, g.zona, g.categoria, g.cuenta, NAT_TXT[g.naturaleza] || g.naturaleza, g.descripcion, g.beneficiario, g.documento, g.reparto, g.moneda, numCsv(g.montoMoneda), g.tasa ? numCsv(g.tasa) : '',
+      numCsv(g.monto), numCsv(g.parte), numCsv(g.pagado), numCsv(g.saldo), g.vence, EST_GASTO[g.estado] || g.estado, ORIGEN_GASTO[g.origen] || ''])));
+  $('#gfPrn').onclick = () => {
+    if (!r) return;
+    const t = r.totales;
+    vistaImpresion('Relación de gastos', `${nombreZonaG(S.gsZona)} · ${fISO(f.desde) || 'inicio'} al ${fISO(f.hasta) || 'hoy'}`, `<!doctype html><html><head><meta charset="utf-8"><style>${ESTILO_DOC}</style></head><body>
+      <div class="cab"><div><h1>Relación de gastos</h1><div>${esc(nombreZonaG(S.gsZona))}${f.sede ? ' · ' + esc(f.sede) : ''}</div></div><div style="text-align:right">${esc(fISO(f.desde) || 'inicio')} al ${esc(fISO(f.hasta) || 'hoy')}<br>Emitido ${esc(new Date().toLocaleString('es-VE'))}</div></div>
+      <table><thead><tr><th>Fecha</th><th>N.º</th><th>Categoría · cuenta</th><th>Descripción</th><th>Tiendas</th><th class="n">Monto $</th><th class="n">Saldo $</th></tr></thead><tbody>
+      ${r.filas.filter(g => g.estado !== 'ANULADO').map(g => `<tr><td>${esc(g.fecha)}</td><td>${esc(g.numero)}</td><td>${esc(g.categoria)} · ${esc(g.cuenta)}</td><td>${esc(g.descripcion)}</td><td>${esc(g.reparto)}</td><td class="n">${usd(g.parte)}</td><td class="n">${g.saldo > 0.009 ? usd(g.saldo) : ''}</td></tr>`).join('')}</tbody></table>
+      <table class="tot">${Object.entries(t.porNaturaleza).map(([k, m]) => `<tr><td>${esc(NAT_TXT[k] || k)}</td><td class="n">$ ${usd(m)}</td></tr>`).join('')}<tr class="g2"><td>Total</td><td class="n">$ ${usd(t.monto)}</td></tr><tr><td>Por pagar</td><td class="n">$ ${usd(t.saldo)}</td></tr></table>
+      </body></html>`);
+  };
+  cargar();
+}
+
+async function gsPorPagar(recargar) {
+  $('#gsCont').innerHTML = `<div class="panel fila-form"><p class="nota" style="flex:1;margin:0">Gastos registrados que aún no se pagan, del más vencido al más nuevo. Los gastos fijos del mes se crean aquí.</p>
+    <label>Mes<input type="month" id="ppM" value="${hoyISO().slice(0, 7)}"></label><button class="btn" id="ppGen">${ico('refrescar')} Generar gastos fijos del mes</button></div><div id="ppRes"></div>`;
+  const cargar = async () => {
+    let r;
+    try { r = await conCarga(call('listarGastos', { zona: S.gsZona, estado: 'PENDIENTE' })); } catch (e) { return fallo(e); }
+    r.filas.sort((a, b) => (a.venceISO || '9') < (b.venceISO || '9') ? -1 : 1);
+    const t = r.totales;
+    $('#ppRes').innerHTML = `<div class="kpis"><div class="kpi"><div class="t">Por pagar</div><b>$ ${usd(t.saldo)}</b><div class="var">${r.total} gastos</div></div>
+      <div class="kpi ${t.vencido ? 'rojo' : ''}"><div class="t">Vencido ${ico('alerta')}</div><b>$ ${usd(t.vencido)}</b></div>
+      <div class="kpi ambar"><div class="t">Vence en ${S.dg.porVencer} días</div><b>$ ${usd(r.filas.filter(g => g.alerta === 'POR_VENCER').reduce((s, g) => s + g.saldo, 0))}</b></div></div>
+      ${tablaGastos(r, cargar, true)}`;
+    enlazarTablaGastos($('#ppRes'), r, cargar);
+  };
+  $('#ppGen').onclick = async () => {
+    try { const r = await conCarga(call('generarGastosFijos', $('#ppM').value)); aviso(r.creados ? `Se crearon ${r.creados} gastos fijos de ${r.periodo}.` : `Los gastos fijos de ${r.periodo} ya estaban generados.`, 'ok'); cargar(); } catch (e) { fallo(e); }
+  };
+  cargar();
+}
+
+/** Conciliación contra el banco: pagos de gastos por cuenta de la empresa, con tilde. */
+function gsConciliacion() {
+  const hoy = hoyISO();
+  const f = S.gcF = S.gcF || { cuentaId: '', desde: hoy.slice(0, 8) + '01', hasta: '', conciliado: '' };
+  $('#gsCont').innerHTML = `<div class="panel"><div class="fila-form">
+      <label style="flex:2">Cuenta<select id="gcC"><option value="">Todas</option>${S.dg.cuentasEmpresa.map(c => `<option value="${c.id}" ${String(c.id) === String(f.cuentaId) ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('')}</select></label>
+      <label>Desde<input type="date" id="gcD" value="${esc(f.desde)}"></label><label>Hasta<input type="date" id="gcH" value="${esc(f.hasta)}"></label>
+      <label>Conciliado<select id="gcK"><option value="">Todos</option><option value="SI" ${f.conciliado === 'SI' ? 'selected' : ''}>Tildados</option><option value="NO" ${f.conciliado === 'NO' ? 'selected' : ''}>Sin tildar</option></select></label>
+      <button class="btn primario" id="gcIr">Filtrar</button></div>
+      <p class="det" style="margin-top:6px">Compara con el estado de cuenta del banco y tilda cada pago encontrado. Los egresos de caja y los intereses de préstamos no aparecen aquí.</p></div><div id="gcRes"></div>`;
+  let r = null;
+  const cargar = async () => {
+    Object.assign(f, { cuentaId: $('#gcC').value, desde: $('#gcD').value, hasta: $('#gcH').value, conciliado: $('#gcK').value });
+    try { r = await conCarga(call('conciliacionGastos', Object.assign({ zona: S.gsZona }, f))); } catch (e) { return fallo(e); }
+    const mon = c => c.moneda === 'BS' ? bs : (n => '$ ' + usd(n));
+    $('#gcRes').innerHTML = `<div class="kpis">${r.cuentas.map(c => `<div class="kpi ${String(c.cuentaId) === String(f.cuentaId) ? 'azul' : ''}" data-cta="${c.cuentaId}" style="cursor:pointer"><div class="t">${esc(c.cuenta)}</div><b>${mon(c)(c.total)}</b>
+        <div class="var">${c.pagos} pagos · sin tildar ${mon(c)(c.pendiente)}</div></div>`).join('') || '<div class="det">Sin pagos en el período.</div>'}</div>
+      ${!r.pagos.length ? vacio('No hay pagos con ese filtro.', 'check') : `<div class="fila-form" style="margin:6px 0"><span class="det" style="flex:1">${r.totalPagos} pagos · ${f.cuentaId ? mon(r.cuentas.find(c => String(c.cuentaId) === String(f.cuentaId)) || {})(r.seleccion.monto) + ' · ' : ''}$ ${usd(r.seleccion.usd)}</span>
+        <button class="btn chico" id="gcTodo">${ico('check')} Tildar todo lo filtrado</button><button class="btn chico" id="gcNada">Quitar tildes de lo filtrado</button></div>
+      <div class="tabla-cont"><table class="tabla-cxp"><thead><tr><th>✔</th><th>Fecha</th><th>Cuenta</th><th>Gasto</th><th>Descripción</th><th>Referencia</th><th class="num">Monto</th><th class="num">$</th></tr></thead><tbody>
+      ${r.pagos.map(p => `<tr class="${p.conciliado ? 'tildado' : ''}"><td><input type="checkbox" data-tk="${p.id}" ${p.conciliado ? 'checked' : ''}></td><td>${esc(p.fecha)}</td><td>${esc(p.cuenta)}</td>
+        <td class="mono">${esc(p.numero)}<div class="det">${esc(p.categoria)} · ${esc(p.cuentaGasto)}</div></td><td>${esc(p.descripcion)}</td><td>${esc(p.referencia)}</td>
+        <td class="num">${p.moneda === 'BS' ? bs(p.montoMoneda) : '$ ' + usd(p.montoMoneda)}</td><td class="num">${usd(p.monto)}</td></tr>`).join('')}</tbody></table></div>`}`;
+    $$('#gcRes [data-cta]').forEach(k => k.onclick = () => { $('#gcC').value = k.dataset.cta; cargar(); });
+    $$('#gcRes [data-tk]').forEach(c => c.onchange = async () => {
+      try { await call('conciliarPagosGasto', { ids: [Number(c.dataset.tk)], conciliado: c.checked }); c.closest('tr').classList.toggle('tildado', c.checked); } catch (e) { c.checked = !c.checked; fallo(e); }
+    });
+    const todos = async v => {
+      if (!confirm(`¿${v ? 'Tildar' : 'Quitar el tilde de'} ${r.ids.length} pagos?`)) return;
+      try { const x = await conCarga(call('conciliarPagosGasto', { ids: r.ids, conciliado: v })); aviso(`${x.cambiados} pagos actualizados.`, 'ok'); cargar(); } catch (e) { fallo(e); }
+    };
+    if ($('#gcTodo')) { $('#gcTodo').onclick = () => todos(true); $('#gcNada').onclick = () => todos(false); }
+  };
+  $('#gcIr').onclick = cargar;
+  cargar();
+}
+
+/** Indicadores: por mes y naturaleza, % sobre la venta neta, categorías y tiendas. */
+function gsIndicadores() {
+  const hoy = hoyISO();
+  const f = S.giF = S.giF || { desde: hoy.slice(0, 5) + '01-01', hasta: '', sede: '' };
+  const ss = S.dg.sedes.filter(s => !S.gsZona || s.zona === S.gsZona);
+  $('#gsCont').innerHTML = `<div class="panel fila-form"><label>Desde<input type="date" id="giD" value="${esc(f.desde)}"></label><label>Hasta<input type="date" id="giH" value="${esc(f.hasta)}"></label>
+    <label>Tienda<select id="giS"><option value="">Todas</option>${ss.map(s => `<option value="${s.codigo}" ${s.codigo === f.sede ? 'selected' : ''}>${esc(s.nombre)}</option>`).join('')}</select></label>
+    <button class="btn primario" id="giIr">Ver</button><div class="espacio"></div><button class="btn" id="giPrn">${ico('imprimir')} Imprimir</button></div><div id="giRes"></div>`;
+  let r = null;
+  const nats = () => Object.keys(NAT_TXT).filter(k => k !== 'PERSONAL' || r.verPersonales);
+  const pctTxt = n => n === null || n === undefined ? '—' : usd(n, 1) + ' %';
+  const cuerpo = () => {
+    const t = r.totales, maxCat = Math.max(1, ...r.categorias.map(c => c.monto));
+    return `<div class="kpis"><div class="kpi"><div class="t">Gasto operativo ${ico('cartera')}</div><b>$ ${usd(t.OPERATIVO)}</b><div class="var">${pctTxt(t.pctOperativo)} de la venta neta</div></div>
+        <div class="kpi"><div class="t">Intereses</div><b>$ ${usd(t.FINANCIERO)}</b></div>
+        <div class="kpi"><div class="t">Venta neta ${ico('grafico')}</div><b>$ ${usd(t.ventas)}</b></div>
+        <div class="kpi ${r.porPagar.vencido ? 'rojo' : ''}"><div class="t">Por pagar hoy</div><b>$ ${usd(r.porPagar.saldo)}</b><div class="var">${r.porPagar.vencido ? 'vencido $ ' + usd(r.porPagar.vencido) : r.porPagar.cantidad + ' gastos'}</div></div></div>
+      <div class="panel"><h3>Por mes</h3><div class="tabla-cont"><table><thead><tr><th>Mes</th>${nats().map(k => `<th class="num">${esc(NAT_TXT[k])}</th>`).join('')}<th class="num">Venta neta</th><th class="num">% operativo</th><th class="num">% oper. + intereses</th></tr></thead><tbody>
+        ${r.meses.concat([t]).map(m => `<tr class="${m.mes === 'TOTAL' ? 'fila-grupo' : ''}"><td>${m.mes === 'TOTAL' ? '<b>Total</b>' : esc(mesTxt(m.mes))}</td>${nats().map(k => `<td class="num">${m[k] ? usd(m[k]) : ''}</td>`).join('')}
+          <td class="num">${usd(m.ventas)}</td><td class="num"><b>${pctTxt(m.pctOperativo)}</b></td><td class="num">${pctTxt(m.pctTotal)}</td></tr>`).join('')}</tbody></table></div></div>
+      <div style="display:flex;gap:16px;flex-wrap:wrap">
+        <div class="panel" style="flex:2;min-width:360px"><h3>Por categoría</h3><table class="mini"><thead><tr><th>Categoría</th><th>Naturaleza</th><th class="num">$</th><th class="num">% de su naturaleza</th><th style="width:30%"></th></tr></thead><tbody>
+          ${r.categorias.map(c => `<tr title="${esc(c.cuentas.slice(0, 6).map(x => x.cuenta + ': $' + usd(x.monto)).join(' · '))}"><td>${esc(c.categoria)}</td><td class="det">${esc(NAT_TXT[c.naturaleza] || '')}</td><td class="num">${usd(c.monto)}</td><td class="num">${usd(c.pct, 1)} %</td>
+            <td><div style="height:8px;border-radius:0 4px 4px 0;background:var(--primario);width:${Math.max(1, c.monto / maxCat * 100)}%"></div></td></tr>`).join('') || '<tr><td colspan="5" class="det">Sin gastos.</td></tr>'}</tbody></table></div>
+        <div class="panel" style="flex:1;min-width:300px"><h3>Por tienda</h3><table class="mini"><thead><tr><th>Tienda</th><th class="num">Operativo $</th><th class="num">Venta neta</th><th class="num">%</th></tr></thead><tbody>
+          ${r.tiendas.map(s => `<tr><td>${esc(s.sede)}</td><td class="num">${usd(s.OPERATIVO)}</td><td class="num">${usd(s.ventas)}</td><td class="num"><b>${pctTxt(s.pctOperativo)}</b></td></tr>`).join('')}</tbody></table></div></div>`;
+  };
+  const cargar = async () => {
+    Object.assign(f, { desde: $('#giD').value, hasta: $('#giH').value, sede: $('#giS').value });
+    try { r = await conCarga(call('indicadoresGastos', Object.assign({ zona: S.gsZona }, f))); } catch (e) { return fallo(e); }
+    $('#giRes').innerHTML = cuerpo();
+  };
+  $('#giIr').onclick = cargar;
+  $('#giPrn').onclick = () => r && vistaImpresion('Indicadores de gastos', `${nombreZonaG(S.gsZona)} · ${fISO(r.desde)} al ${fISO(r.hasta)}`, `<!doctype html><html><head><meta charset="utf-8"><style>${ESTILO_DOC} .kpis{display:flex;gap:12px} .kpi{border:1px solid #c9ced6;padding:8px;flex:1} .kpi b{font-size:16px;display:block} .det,.var{font-size:11px;color:#555} .panel{margin-top:14px} h3{margin:6px 0} div[style*="height:8px"]{background:#1e3a5f!important}</style></head><body>
+    <div class="cab"><div><h1>Indicadores de gastos</h1><div>${esc(nombreZonaG(S.gsZona))}${f.sede ? ' · ' + esc(f.sede) : ''}</div></div><div style="text-align:right">${esc(fISO(r.desde))} al ${esc(fISO(r.hasta))}<br>Emitido ${esc(new Date().toLocaleString('es-VE'))}</div></div>
+    ${cuerpo().replace(/<svg[\s\S]*?<\/svg>/g, '')}</body></html>`);
+  cargar();
+}
+
+async function gsFijos(recargar) {
+  let l;
+  try { l = await conCarga(call('listarGastosFijos')); } catch (e) { return fallo(e); }
+  l = l.filter(x => !S.gsZona || x.zona === S.gsZona);
+  $('#gsCont').innerHTML = `<div class="panel fila-form"><p class="nota" style="flex:1;margin:0">Gastos que se repiten cada mes (alquiler, condominio, internet, nómina…). En «Por pagar» se generan los del mes con un clic.</p>
+    <button class="btn verde" id="gfjN">${ico('mas')} Nuevo gasto fijo</button></div>
+    ${!l.length ? vacio('No hay gastos fijos.', 'calendario') : `<div class="tabla-cont"><table><thead><tr><th>Descripción</th><th>Cuenta de gasto</th><th>Zona · reparto</th><th class="num">Monto</th><th>Día</th><th>Activo</th><th></th></tr></thead><tbody>
+    ${l.map(x => `<tr class="${x.activo ? '' : 'anulado'}"><td><b>${esc(x.descripcion)}</b>${x.beneficiario ? `<div class="det">${esc(x.beneficiario)}</div>` : ''}</td><td>${esc(x.cuentaGasto)}</td>
+      <td>${esc(nombreZonaG(x.zona))}<div class="det">${esc(x.reparto)}</div></td><td class="num">${x.moneda === 'BS' ? bs(x.monto) : '$ ' + usd(x.monto)}</td><td>${x.dia}</td><td>${x.activo ? '✔' : '—'}</td>
+      <td><button class="btn chico" data-fj="${x.id}">${ico('lapiz')}</button></td></tr>`).join('')}</tbody></table></div>`}`;
+  const dlg = x => {
+    x = x || { zona: S.gsZona || (S.dg.zonas[0] || {}).codigo, moneda: 'USD', dia: 1, activo: true };
+    abrirModal(`<h2>${x.id ? 'Editar' : 'Nuevo'} gasto fijo</h2><form id="fFj" style="margin-top:12px"><div class="grid3">
+        <label style="grid-column:span 2">Descripción<input name="descripcion" value="${esc(x.descripcion || '')}" required minlength="3"></label>
+        <label>Beneficiario<input name="beneficiario" value="${esc(x.beneficiario || '')}"></label>
+        <label style="grid-column:span 2">Cuenta de gasto<select name="cuentaGastoId" required><option value="">— Selecciona —</option>${opcCuentasGasto(x.cuentaGastoId, true)}</select></label>
+        <label>Zona<select name="zona">${S.dg.zonas.map(z => `<option value="${z.codigo}" ${z.codigo === x.zona ? 'selected' : ''}>${esc(z.nombre)}</option>`).join('')}</select></label>
+        <label>Moneda<select name="moneda"><option value="USD">Dólares</option><option value="BS" ${x.moneda === 'BS' ? 'selected' : ''}>Bolívares</option></select></label>
+        <label>Monto<input name="monto" type="number" min="0.01" step="0.01" value="${x.monto || ''}" required></label>
+        <label>Día del mes (vence)<input name="dia" type="number" min="1" max="28" value="${x.dia}"></label>
+        <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" name="activo" ${x.activo ? 'checked' : ''}> Activo</label></div>
+        <h3 style="margin-top:12px">Reparto</h3><div id="fjRep"></div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Guardar</button></div></form>`, 820);
+    const f = $('#fFj');
+    const rep = () => { const actual = x.reparto && x.zona === f.zona.value ? x.reparto.split('·').map(p => { const m = /([A-Z0-9]+)\s+([\d.]+)/.exec(p.trim()); return m && { sede: m[1], pct: Number(m[2]) }; }).filter(Boolean) : null;
+      $('#fjRep').innerHTML = repartoHtml(f.zona.value, actual); enlazarReparto($('#fjRep'), f.zona.value); };
+    f.zona.onchange = rep; rep();
+    f.onsubmit = async e => {
+      e.preventDefault();
+      try {
+        await conCarga(call('guardarGastoFijo', { id: x.id, descripcion: f.descripcion.value, beneficiario: f.beneficiario.value, cuentaGastoId: Number(f.cuentaGastoId.value), zona: f.zona.value,
+          moneda: f.moneda.value, monto: Number(f.monto.value), dia: Number(f.dia.value), activo: f.activo.checked, reparto: leerReparto($('#fjRep')) }));
+        cerrarModal(); aviso('Gasto fijo guardado.', 'ok'); gsFijos(recargar);
+      } catch (err) { fallo(err); }
+    };
+  };
+  $('#gfjN').onclick = () => dlg();
+  $$('#gsCont [data-fj]').forEach(b => b.onclick = () => dlg(l.find(x => x.id === Number(b.dataset.fj))));
+}
+
+function gsCatalogo() {
+  const l = S.dg.cuentasGasto;
+  $('#gsCont').innerHTML = `<div class="panel fila-form"><p class="nota" style="flex:1;margin:0">Cada cuenta pertenece a una categoría y tiene una naturaleza: <b>operativo</b> resta de la utilidad; <b>financiero</b> son intereses;
+      <b>personal</b> son retiros de los socios; <b>inversión</b> es activo; <b>prestado</b> es dinero por cobrar.</p><button class="btn verde" id="gcaN">${ico('mas')} Nueva cuenta</button></div>
+    <div class="tabla-cont"><table><thead><tr><th>Categoría</th><th>Cuenta</th><th>Naturaleza</th><th>Activa</th><th></th></tr></thead><tbody>
+    ${l.map(c => `<tr class="${c.activa ? '' : 'anulado'}"><td>${esc(c.categoria)}</td><td><b>${esc(c.cuenta)}</b>${c.observacion ? `<div class="det">${esc(c.observacion)}</div>` : ''}</td><td>${esc(NAT_TXT[c.naturaleza])}</td><td>${c.activa ? '✔' : '—'}</td>
+      <td><button class="btn chico" data-ca="${c.id}">${ico('lapiz')}</button></td></tr>`).join('')}</tbody></table></div>`;
+  const cats = [...new Set(l.map(c => c.categoria))].sort();
+  const dlg = c => {
+    c = c || { naturaleza: 'OPERATIVO', activa: true };
+    abrirModal(`<h2>${c.id ? 'Editar' : 'Nueva'} cuenta de gasto</h2><form id="fCa" class="grid2" style="margin-top:12px">
+      <label>Categoría<input name="categoria" list="caCats" value="${esc(c.categoria || '')}" required><datalist id="caCats">${cats.map(x => `<option>${esc(x)}</option>`).join('')}</datalist></label>
+      <label>Cuenta<input name="cuenta" value="${esc(c.cuenta || '')}" required></label>
+      <label>Naturaleza<select name="naturaleza">${Object.entries(NAT_TXT).map(([k, t]) => `<option value="${k}" ${k === c.naturaleza ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" name="activa" ${c.activa ? 'checked' : ''}> Activa</label>
+      <label style="grid-column:1/-1">Observación<input name="observacion" value="${esc(c.observacion || '')}"></label>
+      <div style="grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Guardar</button></div></form>`, 620);
+    $('#fCa').onsubmit = async e => {
+      e.preventDefault();
+      const f = e.target;
+      try { await conCarga(call('guardarGastoCuenta', { id: c.id, categoria: f.categoria.value, cuenta: f.cuenta.value, naturaleza: f.naturaleza.value, activa: f.activa.checked, observacion: f.observacion.value }));
+        cerrarModal(); await datosGastosUi(true); aviso('Cuenta guardada.', 'ok'); gsCatalogo(); } catch (err) { fallo(err); }
+    };
+  };
+  $('#gcaN').onclick = () => dlg();
+  $$('#gsCont [data-ca]').forEach(b => b.onclick = () => dlg(l.find(c => c.id === Number(b.dataset.ca))));
+}
+
+function gsImportar(recargar) {
+  const st = S.gImp = S.gImp || { csv: '', archivo: '', desde: '', hasta: '', zona: S.gsZona || (S.dg.zonas[0] || {}).codigo, an: null };
+  $('#gsCont').innerHTML = `<div class="panel"><h3>Importar el histórico de gastos</h3>
+      <p class="nota">En la hoja «Gestión de Gastos» de la zona, abre la pestaña <b>DATOS</b> y usa <b>Archivo → Descargar → Valores separados por comas (.csv)</b>. Las filas repartidas «[70% AVIADORES]» y «[30% SAN JACINTO]» se unen en un solo gasto repartido. Primero verás un análisis; nada se guarda hasta que confirmes.</p>
+      <div class="fila-form"><label>Zona<select id="giZ">${S.dg.zonas.map(z => `<option value="${z.codigo}" ${z.codigo === st.zona ? 'selected' : ''}>${esc(z.nombre)}</option>`).join('')}</select></label>
+        <label style="flex:2">Archivo CSV<input type="file" id="giF" accept=".csv,.txt"></label>
+        <label>Desde (opcional)<input type="date" id="giDs" value="${esc(st.desde)}"></label><label>Hasta (opcional)<input type="date" id="giHs" value="${esc(st.hasta)}"></label>
+        <button class="btn primario" id="giAn">Analizar</button></div>${st.archivo ? `<p class="det">Archivo: ${esc(st.archivo)}</p>` : ''}</div><div id="giRes2"></div>`;
+  $('#giF').onchange = () => {
+    const fl = $('#giF').files[0]; if (!fl) return;
+    const rd = new FileReader();
+    rd.onload = () => { st.csv = rd.result; st.archivo = fl.name; st.an = null; };
+    rd.readAsText(fl, 'utf-8');
+  };
+  const analizar = async () => {
+    Object.assign(st, { zona: $('#giZ').value, desde: $('#giDs').value, hasta: $('#giHs').value });
+    if (!st.csv) return aviso('Elige el archivo CSV.', 'error');
+    try { st.an = await conCarga(call('importarHistoricoGastos', { zona: st.zona, csv: st.csv, desde: st.desde, hasta: st.hasta })); pintar(); } catch (e) { fallo(e); }
+  };
+  $('#giAn').onclick = analizar;
+  const pintar = () => {
+    const a = st.an; if (!a) { $('#giRes2').innerHTML = ''; return; }
+    $('#giRes2').innerHTML = `${a.previos ? `<p class="nota peligro">El histórico de gastos de ${esc(a.zonaNombre)} ya se importó (${a.previos} gastos). <button class="btn chico rojo" id="giDes">Deshacer la importación anterior</button></p>` : ''}
+      <div class="kpis"><div class="kpi"><div class="t">Filas válidas</div><b>${a.validas}</b><div class="var">de ${a.filas} · ${esc(fISO(a.desde))} al ${esc(fISO(a.hasta))}</div></div>
+        <div class="kpi"><div class="t">Gastos a crear</div><b>${a.gastos}</b><div class="var">${a.unidos} unidos 70/30 · ${a.cruzadas} con columnas cruzadas</div></div>
+        <div class="kpi"><div class="t">Total</div><b>$ ${usd(a.total)}</b></div>
+        <div class="kpi ${a.totalDudosas ? 'ambar' : ''}"><div class="t">Para revisar</div><b>${a.totalDudosas}</b><div class="var">${a.sinTipo} sin tipo (se clasifican por la categoría)</div></div></div>
+      <div style="display:flex;gap:16px;flex-wrap:wrap">
+        <div class="panel" style="flex:1;min-width:260px"><h3>Por naturaleza</h3><div class="lista-simple">${Object.entries(a.porNaturaleza).map(([k, m]) => `<div><div style="flex:1">${esc(NAT_TXT[k] || k)}</div><b>$ ${usd(m)}</b></div>`).join('')}</div>
+          <h3 style="margin-top:10px">Por tienda</h3><div class="lista-simple">${Object.entries(a.porSede).map(([k, m]) => `<div><div style="flex:1">${esc(k)}</div><b>$ ${usd(m)}</b></div>`).join('')}</div></div>
+        <div class="panel" style="flex:1;min-width:300px"><h3>Cuentas de pago → cuentas de la empresa</h3><div class="lista-simple" style="max-height:260px;overflow:auto">${a.cuentas.map(c => `<div><div style="flex:1"><b>${esc(c.nombre)}</b><div class="det">${c.gastos} gastos</div></div>${c.existe ? `<span class="est OK">✔ ${esc(c.existe)}</span>` : `<span class="det">se crea: ${esc(c.tipo.toLowerCase())} en ${c.moneda === 'USD' ? '$' : 'Bs'}</span>`}</div>`).join('') || '<p class="det">—</p>'}</div></div>
+        <div class="panel" style="flex:1;min-width:300px"><h3>Cuentas de gasto nuevas (${a.categoriasNuevas.length})</h3><div class="lista-simple" style="max-height:260px;overflow:auto">${a.categoriasNuevas.map(c => `<div><div style="flex:1">${esc(c.categoria)} · <b>${esc(c.cuenta)}</b><div class="det">${c.gastos} gastos</div></div><span class="det">${esc(NAT_TXT[c.naturaleza])}</span></div>`).join('') || '<p class="det">Todas existen.</p>'}</div>
+          <p class="det">Después puedes cambiar su naturaleza en «Categorías y cuentas».</p></div></div>
+      <div class="panel"><h3>Para revisar (${a.totalDudosas})</h3><div class="lista-simple" style="max-height:240px;overflow:auto">${a.dudosas.map(x => `<div><div style="flex:1"><b>Fila ${x.linea}</b> · ${esc(x.motivo)}<div class="det">${esc(x.texto)}</div></div></div>`).join('') || '<p class="det">Nada.</p>'}</div></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn" id="giRe">Volver a analizar</button><button class="btn primario grande" id="giOk" ${a.previos ? 'disabled' : ''}>${ico('check')} Importar ${a.gastos} gastos</button></div>`;
+    $('#giRe').onclick = analizar;
+    if ($('#giDes')) $('#giDes').onclick = async () => {
+      if (!confirm(`¿Borrar todos los gastos importados de ${a.zonaNombre}? Lo registrado en el sistema no se toca.`)) return;
+      try { const n = await conCarga(call('deshacerImportacionGastos', st.zona)); aviso(`${n} gastos importados borrados.`, 'ok'); analizar(); } catch (e) { fallo(e); }
+    };
+    $('#giOk').onclick = async () => {
+      if (!confirm(`¿Importar ${a.gastos} gastos de ${a.zonaNombre}?`)) return;
+      try {
+        const r = await conCarga(call('importarHistoricoGastos', { zona: st.zona, csv: st.csv, desde: st.desde, hasta: st.hasta, confirmar: true }));
+        S.gImp = null; await datosGastosUi(true);
+        aviso(`Importados ${r.creados} gastos${r.categoriasCreadas ? ` · ${r.categoriasCreadas} cuentas de gasto nuevas` : ''}.`, 'ok');
+        S.gsTab = 'listado'; S.gsF = null; recargar();
+      } catch (e) { fallo(e); }
+    };
+  };
+  pintar();
+}
+
+/* ─────────── Préstamos ─────────── */
+const TIPO_PREST = { RECIBIDO: 'Recibido (por pagar)', DADO: 'Dado (por cobrar)' };
+async function vPrestamos(v) {
+  let d, r;
+  try { [d, r] = await conCarga(Promise.all([datosGastosUi(), call('listarPrestamos', { todos: !!S.prTodos })])); } catch (e) { return fallo(e); }
+  const recargar = () => vPrestamos(v);
+  const fila = p => `<tr class="${p.estado === 'ANULADO' ? 'anulado' : ''}"><td class="mono">${esc(p.numero)}</td><td><b>${esc(p.contraparte)}</b><div class="det">${esc(nombreZonaG(p.zona))} · desde ${esc(p.fecha)}</div></td>
+    <td>${p.metodo === 'CUOTA' ? `Cuota fija $ ${usd(p.cuota)} × ${p.plazo}` : 'Sobre el saldo'}<div class="det">${usd(p.tasaMensual, 2)} % mensual</div></td>
+    <td class="num">${usd(p.monto)}</td><td class="num"><b>${usd(p.saldo)}</b></td><td class="num">${p.interesPendiente > 0.009 ? usd(p.interesPendiente) : ''}</td>
+    <td class="num ${p.atraso > 0.009 ? 'rojo' : ''}">${p.atraso > 0.009 ? usd(p.atraso) : ''}</td>
+    <td>${p.proximo && p.estado === 'ACTIVO' ? `${esc(p.proximo.fecha)}<div class="det">$ ${usd(p.proximo.monto)}</div>` : `<span class="est ${p.estado === 'PAGADO' ? 'OK' : p.estado}">${esc(p.estado === 'PAGADO' ? 'Pagado' : p.estado === 'ANULADO' ? 'Anulado' : '')}</span>`}</td>
+    <td style="white-space:nowrap">${p.estado === 'ACTIVO' ? `<button class="btn chico verde" data-pp="${p.id}">${p.tipo === 'RECIBIDO' ? 'Pagar' : 'Cobrar'}</button>` : ''}<button class="btn chico" data-vp="${p.id}">Ver</button></td></tr>`;
+  const tabla = tipo => {
+    const l = r.filas.filter(p => p.tipo === tipo);
+    return l.length ? `<div class="tabla-cont"><table><thead><tr><th>N.º</th><th>${tipo === 'RECIBIDO' ? 'Prestamista' : 'Deudor'}</th><th>Método</th><th class="num">Monto $</th><th class="num">Capital $</th>
+      <th class="num">Interés pend. $</th><th class="num">Atraso $</th><th>Próximo pago</th><th></th></tr></thead><tbody>${l.map(fila).join('')}</tbody></table></div>` : vacio(`No hay préstamos ${tipo === 'RECIBIDO' ? 'recibidos' : 'dados'}${S.prTodos ? '' : ' activos'}.`, 'cartera');
+  };
+  v.innerHTML = `<div class="cabecera"><div><h2>Préstamos</h2><small>Recibidos (la empresa debe) y dados (le deben a la empresa), en dólares. El interés se calcula cada mes en el día de pago.</small></div><div class="espacio"></div>
+      <label style="flex-direction:row;align-items:center;gap:6px;white-space:nowrap"><input type="checkbox" id="prT" ${S.prTodos ? 'checked' : ''}> Ver pagados y anulados</label>
+      <button class="btn verde" id="prN">${ico('mas')} Registrar préstamo</button></div>
+    <div class="kpis"><div class="kpi"><div class="t">Capital por pagar ${ico('cartera')}</div><b>$ ${usd(r.recibidos.capital)}</b><div class="var">${r.recibidos.cantidad} préstamos recibidos</div></div>
+      <div class="kpi ${r.recibidos.interes > 0.009 ? 'ambar' : ''}"><div class="t">Intereses causados por pagar</div><b>$ ${usd(r.recibidos.interes)}</b></div>
+      <div class="kpi ${r.recibidos.atraso > 0.009 ? 'rojo' : ''}"><div class="t">Atraso ${ico('alerta')}</div><b>$ ${usd(r.recibidos.atraso)}</b></div>
+      <div class="kpi"><div class="t">Por cobrar (dados)</div><b class="verde">$ ${usd(r.dados.capital + r.dados.interes)}</b><div class="var">${r.dados.cantidad} préstamos</div></div></div>
+    <h3>Recibidos</h3>${tabla('RECIBIDO')}<h3 style="margin-top:16px">Dados</h3>${tabla('DADO')}`;
+  $('#prT').onchange = () => { S.prTodos = $('#prT').checked; recargar(); };
+  $('#prN').onclick = () => dialogoPrestamo(recargar);
+  $$('#vista [data-pp]').forEach(b => b.onclick = () => dialogoPagoPrestamo(r.filas.find(p => p.id === Number(b.dataset.pp)), recargar));
+  $$('#vista [data-vp]').forEach(b => b.onclick = () => detallePrestamo(Number(b.dataset.vp), recargar));
+}
+
+function dialogoPrestamo(alTerminar) {
+  const d = S.dg;
+  abrirModal(`<h2>Registrar préstamo</h2><p class="sub">El monto va en dólares. Con «sobre el saldo» se paga el interés del mes y el capital cuando se pueda; con «cuota fija» se calcula la cuota y la tabla.</p>
+    <form id="fPr" class="grid3" style="margin-top:12px">
+      <label>Tipo<select name="tipo">${Object.entries(TIPO_PREST).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></label>
+      <label style="grid-column:span 2"><span id="prCt">Prestamista</span><input name="contraparte" required minlength="3"></label>
+      <label>Zona<select name="zona">${d.zonas.map(z => `<option value="${z.codigo}">${esc(z.nombre)}</option>`).join('')}</select></label>
+      <label>Fecha<input name="fecha" type="date" value="${hoyISO()}" max="${hoyISO()}"></label>
+      <label>Monto $<input name="monto" type="number" min="0.01" step="0.01" required></label>
+      <label>Método<select name="metodo"><option value="SALDO">Interés mensual sobre el saldo</option><option value="CUOTA">Cuota fija (amortización)</option></select></label>
+      <label>Tasa mensual %<input name="tasaMensual" type="number" min="0" max="50" step="0.01" value="0"></label>
+      <label id="prPl" class="oculto">Plazo (meses)<input name="plazo" type="number" min="1" step="1"></label>
+      <label>Día de pago<input name="diaPago" type="number" min="1" max="31" placeholder="el de la fecha"></label>
+      <label style="grid-column:span 2"><span id="prCu">Cuenta donde entró el dinero</span> (opcional)<select name="cuentaId"><option value="">—</option>${opcCuentasEmpresa('')}</select></label>
+      <label style="grid-column:span 3">Observación<input name="observacion"></label><div id="prCuota" class="det" style="grid-column:span 3"></div>
+      <div style="grid-column:span 3;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Registrar</button></div></form>`, 820);
+  const f = $('#fPr');
+  const pint = () => {
+    const dado = f.tipo.value === 'DADO';
+    $('#prCt').textContent = dado ? 'Deudor (a quién se le prestó)' : 'Prestamista';
+    $('#prCu').textContent = dado ? 'Cuenta de donde salió el dinero' : 'Cuenta donde entró el dinero';
+    $('#prPl').classList.toggle('oculto', f.metodo.value !== 'CUOTA');
+    const P = Number(f.monto.value) || 0, i = (Number(f.tasaMensual.value) || 0) / 100, n = Number(f.plazo.value) || 0;
+    $('#prCuota').textContent = f.metodo.value === 'CUOTA' && P && n ? `Cuota mensual: $ ${usd(i ? P * i / (1 - Math.pow(1 + i, -n)) : P / n)}` : f.metodo.value === 'SALDO' && P && i ? `Interés del primer mes: $ ${usd(P * i)}` : '';
+  };
+  ['tipo', 'metodo', 'monto', 'tasaMensual', 'plazo'].forEach(k => { f[k].oninput = pint; f[k].onchange = pint; });
+  pint();
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const o = Object.fromEntries(new FormData(f).entries());
+    ['monto', 'tasaMensual', 'plazo', 'diaPago', 'cuentaId'].forEach(k => o[k] = Number(o[k]) || 0);
+    try { const p = await conCarga(call('registrarPrestamo', o)); cerrarModal(); aviso(`Préstamo ${p.numero} registrado.`, 'ok'); if (alTerminar) alTerminar(); } catch (err) { fallo(err); }
+  };
+}
+
+function dialogoPagoPrestamo(p, alTerminar) {
+  const rec = p.tipo === 'RECIBIDO';
+  abrirModal(`<h2>${rec ? 'Pagar' : 'Cobrar'} préstamo ${esc(p.numero)}</h2><p class="sub">${esc(p.contraparte)} · capital $ ${usd(p.saldo)} · interés causado por ${rec ? 'pagar' : 'cobrar'} $ ${usd(Math.max(0, p.interesPendiente))}</p>
+    <form id="fPp" class="grid3" style="margin-top:12px">
+      <label style="grid-column:span 2">${rec ? 'Pagado desde' : 'Cobrado en'}<select name="cuentaId" required><option value="">— Cuenta de la empresa —</option>${opcCuentasEmpresa(p.zona)}</select></label>
+      <label>Fecha<input name="fecha" type="date" value="${hoyISO()}" max="${hoyISO()}" min="${esc(p.fechaISO)}"></label>
+      <label>Monto <span id="ppMon">$</span><input name="monto" type="number" min="0.01" step="0.01" value="${p.proximo ? p.proximo.monto : ''}" required></label>
+      <label id="ppTasaL" class="oculto">Tasa<input name="tasa" type="number" min="0" step="0.0001" value="${S.dg.tasa}"></label>
+      <label>Referencia<input name="referencia"></label>
+      <label>A intereses $ (opcional)<input name="interes" type="number" min="0" step="0.01" placeholder="automático"></label>
+      <div id="ppPrev" class="nota" style="grid-column:span 3"></div>
+      <div style="grid-column:span 3;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn verde">Registrar ${rec ? 'pago' : 'cobro'}</button></div></form>`, 760);
+  const f = $('#fPp');
+  const datos = () => ({ id: p.id, cuentaId: Number(f.cuentaId.value), fecha: f.fecha.value, monto: Number(f.monto.value), tasa: Number(f.tasa.value) || 0, referencia: f.referencia.value, interes: f.interes.value === '' ? '' : Number(f.interes.value) });
+  let t = null;
+  const prev = () => {
+    const o = f.cuentaId.selectedOptions[0], bsM = o && o.dataset.m === 'BS';
+    $('#ppMon').textContent = bsM ? 'Bs' : '$'; $('#ppTasaL').classList.toggle('oculto', !bsM);
+    clearTimeout(t);
+    if (!f.cuentaId.value || !(Number(f.monto.value) > 0)) { $('#ppPrev').textContent = ''; return; }
+    t = setTimeout(async () => {
+      try { const x = await call('previsualizarPagoPrestamo', datos());
+        $('#ppPrev').innerHTML = `$ ${usd(x.monto)}: <b>$ ${usd(x.interes)}</b> a intereses y <b>$ ${usd(x.capital)}</b> a capital. Capital después: $ ${usd(x.saldoDespues)}.${rec && x.interes ? ' Los intereses quedan como gasto financiero.' : ''}`;
+      } catch (e) { $('#ppPrev').innerHTML = `<span class="error">${esc(e.message)}</span>`; }
+    }, 350);
+  };
+  ['cuentaId', 'monto', 'tasa', 'fecha', 'interes'].forEach(k => { f[k].oninput = prev; f[k].onchange = prev; });
+  f.onsubmit = async e => {
+    e.preventDefault();
+    try { const r = await conCarga(call('pagarPrestamo', datos())); cerrarModal(); aviso(r.estado === 'PAGADO' ? `Préstamo ${r.numero} cancelado por completo.` : `Registrado. Capital pendiente $ ${usd(r.saldo)}.`, 'ok'); if (alTerminar) alTerminar(); } catch (err) { fallo(err); }
+  };
+}
+
+async function detallePrestamo(id, alTerminar) {
+  let p;
+  try { p = await conCarga(call('getPrestamo', id)); } catch (e) { return fallo(e); }
+  const rec = p.tipo === 'RECIBIDO';
+  abrirModal(`<div class="cabecera"><div><h2>Préstamo ${esc(p.numero)}</h2><small>${esc(TIPO_PREST[p.tipo])} · ${esc(p.contraparte)} · ${esc(nombreZonaG(p.zona))}</small></div><div class="espacio"></div>
+      <button class="btn" id="dpPrn">${ico('imprimir')} Estado de cuenta</button></div>
+    <div class="kpis"><div class="kpi"><div class="t">Monto</div><b>$ ${usd(p.monto)}</b><div class="var">${esc(p.fecha)} · ${usd(p.tasaMensual, 2)} % mensual</div></div>
+      <div class="kpi"><div class="t">Capital pendiente</div><b>$ ${usd(p.saldo)}</b><div class="var">pagado $ ${usd(p.capitalPagado)}</div></div>
+      <div class="kpi"><div class="t">Intereses</div><b>$ ${usd(p.interesCausado)}</b><div class="var">pagados $ ${usd(p.interesPagado)} · pend. $ ${usd(Math.max(0, p.interesPendiente))}</div></div>
+      <div class="kpi ${p.atraso > 0.009 ? 'rojo' : ''}"><div class="t">Atraso</div><b>$ ${usd(p.atraso)}</b>${p.proximo ? `<div class="var">próximo ${esc(p.proximo.fecha)}: $ ${usd(p.proximo.monto)}</div>` : ''}</div></div>
+    ${p.estado === 'ANULADO' ? `<p class="nota peligro">Anulado: ${esc(p.motivoAnulacion)}</p>` : ''}
+    <div style="display:flex;gap:16px;flex-wrap:wrap">
+      <div style="flex:1;min-width:340px"><h3>Movimientos</h3><table class="mini"><thead><tr><th>Fecha</th><th>Tipo</th><th class="num">$</th><th class="num">Interés</th><th class="num">Capital</th><th>Cuenta</th><th></th></tr></thead><tbody>
+        ${p.movimientos.map(m => `<tr class="${m.estado === 'ANULADO' ? 'tachado' : ''}"><td>${esc(m.fecha)}</td><td>${esc({ DESEMBOLSO: 'Desembolso', PAGO: 'Pago', COBRO: 'Cobro' }[m.tipo] || m.tipo)}</td><td class="num">${usd(m.monto)}</td>
+          <td class="num">${m.interes ? usd(m.interes) : ''}</td><td class="num">${m.capital ? usd(m.capital) : ''}</td><td>${esc(m.cuenta)}${m.moneda === 'BS' ? `<div class="det">${bs(m.montoMoneda)}</div>` : ''}</td>
+          <td>${m.estado === 'ACTIVO' && m.tipo !== 'DESEMBOLSO' ? `<button class="btn chico" data-anm="${m.id}">Anular</button>` : m.estado === 'ANULADO' ? `<span class="det">${esc(m.motivoAnulacion)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>
+      <div style="flex:1;min-width:340px"><h3>${p.metodo === 'CUOTA' ? 'Tabla de amortización' : 'Intereses por mes'}</h3><div style="max-height:320px;overflow:auto"><table class="mini"><thead><tr><th>#</th><th>Fecha</th>
+        ${p.metodo === 'CUOTA' ? '<th class="num">Cuota</th><th class="num">Interés</th><th class="num">Capital</th><th class="num">Saldo</th>' : '<th class="num">Capital</th><th class="num">Interés</th>'}</tr></thead><tbody>
+        ${p.tabla.map(x => `<tr class="${x.vencido ? '' : 'det'}"><td>${x.k}</td><td>${esc(x.fecha)}</td>${p.metodo === 'CUOTA' ? `<td class="num">${usd(x.cuota)}</td><td class="num">${usd(x.interes)}</td><td class="num">${usd(x.capital)}</td><td class="num">${usd(x.saldo)}</td>` : `<td class="num">${usd(x.saldoInicio)}</td><td class="num">${usd(x.interes)}</td>`}</tr>`).join('')}</tbody></table></div></div></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
+      ${p.estado !== 'ANULADO' && !p.movimientos.some(m => m.estado === 'ACTIVO' && m.tipo !== 'DESEMBOLSO') ? '<button class="btn rojo" id="dpAn">Anular préstamo</button>' : ''}
+      ${p.estado === 'ACTIVO' ? `<button class="btn verde" id="dpPg">${rec ? 'Pagar' : 'Cobrar'}</button>` : ''}<button class="btn" data-cerrar>Cerrar</button></div>`, 1000);
+  const fin = () => { if (alTerminar) alTerminar(); };
+  $$('#modalCuerpo [data-anm]').forEach(b => b.onclick = async () => {
+    const motivo = await pedirTexto('Anular movimiento', 'Motivo'); if (!motivo) return;
+    try { await conCarga(call('anularMovPrestamo', { id: Number(b.dataset.anm), motivo })); aviso('Movimiento anulado.', 'ok'); fin(); detallePrestamo(id, alTerminar); } catch (e) { fallo(e); }
+  });
+  if ($('#dpPg')) $('#dpPg').onclick = () => dialogoPagoPrestamo(p, fin);
+  if ($('#dpAn')) $('#dpAn').onclick = async () => {
+    const motivo = await pedirTexto('Anular préstamo ' + p.numero, 'Motivo'); if (!motivo) return;
+    try { await conCarga(call('anularPrestamo', { id, motivo })); cerrarModal(); aviso('Préstamo anulado.', 'ok'); fin(); } catch (e) { fallo(e); }
+  };
+  $('#dpPrn').onclick = () => vistaImpresion('Estado de cuenta del préstamo', `${p.numero} · ${p.contraparte}`, `<!doctype html><html><head><meta charset="utf-8"><style>${ESTILO_DOC}</style></head><body>
+    <div class="cab"><div><h1>Préstamo ${esc(p.numero)}</h1><div>${esc(TIPO_PREST[p.tipo])} · ${esc(p.contraparte)}</div></div><div style="text-align:right">${esc(nombreZonaG(p.zona))}<br>Emitido ${esc(new Date().toLocaleString('es-VE'))}</div></div>
+    <div class="g"><div>Fecha: <b>${esc(p.fecha)}</b></div><div>Monto: <b>$ ${usd(p.monto)}</b></div><div>Tasa: <b>${usd(p.tasaMensual, 2)} % mensual</b></div><div>Método: <b>${p.metodo === 'CUOTA' ? `cuota fija $ ${usd(p.cuota)} × ${p.plazo} meses` : 'interés sobre el saldo'}</b></div></div>
+    <table><thead><tr><th>Fecha</th><th>Movimiento</th><th class="n">Monto $</th><th class="n">Interés $</th><th class="n">Capital $</th><th>Cuenta</th></tr></thead><tbody>
+    ${p.movimientos.filter(m => m.estado === 'ACTIVO').map(m => `<tr><td>${esc(m.fecha)}</td><td>${esc({ DESEMBOLSO: 'Desembolso', PAGO: 'Pago', COBRO: 'Cobro' }[m.tipo] || m.tipo)}</td><td class="n">${usd(m.monto)}</td><td class="n">${m.interes ? usd(m.interes) : ''}</td><td class="n">${m.capital ? usd(m.capital) : ''}</td><td>${esc(m.cuenta)}</td></tr>`).join('')}</tbody></table>
+    <table class="tot"><tr><td>Intereses causados</td><td class="n">$ ${usd(p.interesCausado)}</td></tr><tr><td>Intereses pagados</td><td class="n">$ ${usd(p.interesPagado)}</td></tr>
+      <tr><td>Capital pendiente</td><td class="n">$ ${usd(p.saldo)}</td></tr><tr class="g2"><td>Deuda total</td><td class="n">$ ${usd(p.deuda)}</td></tr></table></body></html>`);
+}
+
+/* ─────────── Cuentas por pagar consolidadas ─────────── */
+async function vCxpTotal(v) {
+  let r;
+  try { r = await conCarga(call('cuentasPorPagarConsolidado', { zona: S.ctZona || '' })); } catch (e) { return fallo(e); }
+  const T = r.totales;
+  const nombreZonaG = c => (r.zonas.find(z => z.codigo === c) || { nombre: c }).nombre;
+  const col = x => `<td class="num"><b>${usd(x.total)}</b></td><td class="num ${x.vencido > 0.009 ? 'rojo' : ''}">${x.vencido > 0.009 ? usd(x.vencido) : ''}</td><td class="num">${x.d7 > 0.009 ? usd(x.d7) : ''}</td>
+    <td class="num">${x.d30 > 0.009 ? usd(x.d30) : ''}</td><td class="num">${x.mas30 > 0.009 ? usd(x.mas30) : ''}</td><td class="num">${x.sinFecha > 0.009 ? usd(x.sinFecha) : ''}</td>`;
+  const cab = '<th class="num">Total $</th><th class="num">Vencido</th><th class="num">0–7 días</th><th class="num">8–30 días</th><th class="num">+30 días</th><th class="num">Sin fecha</th>';
+  const cuerpo = (imp) => `<table${imp ? '' : ' class="tabla-cxp"'}><thead><tr><th>Concepto</th><th>Zona</th>${cab}</tr></thead><tbody>
+    ${r.secciones.map(s => `<tr class="fila-grupo"><td colspan="2"><b>${esc(s.titulo)}</b></td>${col(s.totales)}</tr>
+      ${s.filas.map(x => `<tr><td>${esc(x.nombre)}${x.aFavor ? `<div class="det">a favor $ ${usd(x.aFavor)}</div>` : ''}${x.proximo ? `<div class="det">próximo ${esc(x.proximo)}</div>` : ''}${x.capital !== undefined ? `<div class="det">capital ${usd(x.capital)} · interés ${usd(x.interes)}</div>` : ''}</td>
+        <td class="det">${esc(nombreZonaG(x.zona) || x.zona)}</td>${col(x)}</tr>`).join('') || '<tr><td colspan="8" class="det">Nada pendiente.</td></tr>'}`).join('')}
+    <tr class="fila-grupo"><td colspan="2"><b>TOTAL</b></td>${col(T)}</tr></tbody></table>`;
+  v.innerHTML = `<div class="cabecera"><div><h2>Resumen de cuentas por pagar</h2><small>Todo lo que la empresa debe hoy: proveedores, préstamos, cuentas entre tiendas y gastos por pagar, por antigüedad.</small></div><div class="espacio"></div>
+      <div class="segmento" id="ctZ"><button data-z="" class="${!S.ctZona ? 'activo' : ''}">Todas</button>${r.zonas.map(z => `<button data-z="${esc(z.codigo)}" class="${z.codigo === S.ctZona ? 'activo' : ''}">${esc(z.nombre)}</button>`).join('')}</div>
+      <button class="btn" id="ctPrn">${ico('imprimir')} Imprimir</button></div>
+    <div class="kpis"><div class="kpi"><div class="t">Total por pagar ${ico('cartera')}</div><b>$ ${usd(T.total)}</b></div><div class="kpi ${T.vencido > 0.009 ? 'rojo' : ''}"><div class="t">Vencido ${ico('alerta')}</div><b>$ ${usd(T.vencido)}</b></div>
+      <div class="kpi ambar"><div class="t">Próximos 7 días</div><b>$ ${usd(T.d7)}</b></div>${r.secciones.map(s => `<div class="kpi"><div class="t">${esc(s.titulo)}</div><b>$ ${usd(s.totales.total)}</b></div>`).join('')}</div>
+    <div class="tabla-cont">${cuerpo()}</div>`;
+  $$('#ctZ button').forEach(b => b.onclick = () => { S.ctZona = b.dataset.z; vCxpTotal(v); });
+  $('#ctPrn').onclick = () => vistaImpresion('Resumen de cuentas por pagar', `${S.ctZona ? nombreZonaG(S.ctZona) : 'Todas las zonas'} · ${r.emitido}`, `<!doctype html><html><head><meta charset="utf-8"><style>${ESTILO_DOC} .det{font-size:10.5px;color:#555} .rojo{color:#b91c1c} tr.fila-grupo td{background:#eef2f7}</style></head><body>
+    <div class="cab"><div><h1>Resumen de cuentas por pagar</h1><div>${esc(r.empresa)} · ${esc(S.ctZona ? nombreZonaG(S.ctZona) : 'Todas las zonas')}</div></div><div style="text-align:right">Al ${esc(r.emitido)}</div></div>${cuerpo(true)}</body></html>`);
+}
+</script>

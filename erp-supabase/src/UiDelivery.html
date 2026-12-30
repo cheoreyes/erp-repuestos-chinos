@@ -1,0 +1,224 @@
+<script>
+/* ───────────── Delivery: motorizados, deliveries sin venta, pago acumulado y reporte semanal (v3.5) ───────────── */
+
+const TIPOS_DL = { VENTA: 'Venta', NOTA_PREVIA: 'Nota ya cobrada', TRASLADO: 'Traslado entre tiendas', PROVEEDOR: 'Buscar mercancía a proveedor', DILIGENCIA: 'Diligencia' };
+const PAGA_DL = { TIENDA: 'La tienda', CLIENTE: 'Cobrado al cliente', DIRECTO: 'Cliente directo al motorizado' };
+const EST_DL = { PENDIENTE: ['Por pagar', 'ambar'], PAGADO: ['Pagado', 'verde'], INFORMATIVO: ['Informativo', ''], ANULADO: ['Anulado', 'rojo'] };
+const misSedesDl = () => (S.ini.sedes || []).filter(s => S.ses.sedes[0] === '*' || S.ses.sedes.includes(s.codigo));
+const lunesDe = d => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() - (x.getDay() + 6) % 7); return hoyISO(x); };
+const masDias = (d, n) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return hoyISO(x); };
+const fDl = d => d ? d.split('-').reverse().join('/') : '';
+
+async function vDelivery(v, tab) {
+  let d;
+  try { d = await conCarga(call('datosDelivery')); } catch (e) { return fallo(e); }
+  S.dDl = d;
+  const pagar = puede('delivery_pagar');
+  const tabs = [['lista', 'Deliveries'], pagar && ['pagar', 'Pagar al motorizado'], ['reporte', 'Reporte semanal'], ['motos', 'Motorizados']].filter(Boolean);
+  tab = tab || S.dlTab || 'lista';
+  if (!tabs.some(t => t[0] === tab)) tab = 'lista';
+  S.dlTab = tab;
+  v.innerHTML = `<div class="cabecera"><div><h2>Delivery</h2><small>Deliveries de las ventas y sin venta, lo que se le debe a cada motorizado y su pago semanal</small></div>
+      <div class="espacio"></div><button class="btn verde" id="dlNuevo">${ico('mas')} Delivery sin venta</button></div>
+    <div class="tabs">${tabs.map(t => `<button data-t="${t[0]}" class="${tab === t[0] ? 'activo' : ''}">${t[1]}</button>`).join('')}</div><div id="dlCont"></div>`;
+  $$('.tabs [data-t]').forEach(b => b.onclick = () => vDelivery(v, b.dataset.t));
+  $('#dlNuevo').onclick = () => dialogoDeliveryLibre(() => vDelivery(v, S.dlTab));
+  ({ lista: dlLista, pagar: dlPagar, reporte: dlReporte, motos: dlMotos })[tab]();
+}
+
+/* Listado */
+async function dlLista() {
+  const f = S.fDl = S.fDl || { desde: masDias(hoyISO(), -6), hasta: hoyISO(), motorizadoId: '', estado: '' };
+  let l;
+  try { l = await call('listarDeliveries', f); } catch (e) { return fallo(e); }
+  if (S.vista !== 'delivery') return;
+  const motos = S.dDl.motorizados;
+  $('#dlCont').innerHTML = `<div class="panel"><div class="fila-form">
+      <label>Desde<input type="date" id="flD" value="${esc(f.desde)}"></label><label>Hasta<input type="date" id="flH" value="${esc(f.hasta)}"></label>
+      <label>Motorizado<select id="flM"><option value="">Todos</option>${motos.map(m => `<option value="${m.id}" ${String(m.id) === String(f.motorizadoId) ? 'selected' : ''}>${esc(m.nombre)}</option>`).join('')}</select></label>
+      <label>Estado<select id="flE"><option value="">Todos</option>${Object.entries(EST_DL).map(([k, t]) => `<option value="${k}" ${f.estado === k ? 'selected' : ''}>${t[0]}</option>`).join('')}</select></label>
+      <button class="btn" id="flVer">Ver</button></div>${f.estado === 'PENDIENTE' ? '<p class="det" style="margin:6px 0 0">Por pagar: se muestran todos, sin importar la fecha.</p>' : ''}</div>
+    ${!l.length ? vacio('No hay deliveries con ese filtro.', 'envio') : `<div class="panel tabla-cont"><table><thead><tr><th>N.º</th><th>Fecha</th><th>Tienda</th><th>Motorizado</th><th>Tipo</th><th>Documento / detalle</th><th>Paga</th><th class="num">Monto</th><th>Estado</th><th></th></tr></thead><tbody>
+      ${l.map(x => `<tr class="${x.estado === 'ANULADO' ? 'anulada' : ''}"><td class="mono">${esc(x.numero)}<div class="det">${esc(x.usuario)}</div></td><td>${esc(x.fecha)}</td><td>${esc(x.sede)}</td><td>${esc(x.motorizado) || '—'}</td>
+        <td>${TIPOS_DL[x.tipo] || esc(x.tipo)}</td><td><span class="mono">${esc(x.documento)}</span>${x.descripcion ? `<div class="det">${esc(x.descripcion)}</div>` : ''}</td><td>${PAGA_DL[x.paga] || esc(x.paga)}</td>
+        <td class="num">$ ${usd(x.monto)}</td><td><span class="est ${{ PENDIENTE: 'POR_PAGAR', PAGADO: 'PAGADA', INFORMATIVO: 'BORRADOR', ANULADO: 'ANULADO' }[x.estado] || ''}" title="${esc(x.motivoAnulacion)}">${(EST_DL[x.estado] || [x.estado])[0]}</span></td>
+        <td>${x.estado === 'PENDIENTE' || x.estado === 'INFORMATIVO' ? `<button class="btn chico rojo" data-an="${x.id}">Anular</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`}`;
+  $('#flVer').onclick = () => { Object.assign(f, { desde: $('#flD').value, hasta: $('#flH').value, motorizadoId: $('#flM').value, estado: $('#flE').value }); dlLista(); };
+  $$('[data-an]').forEach(b => b.onclick = async () => {
+    const motivo = prompt('Motivo de la anulación del delivery:');
+    if (!motivo) return;
+    try { await conCarga(call('anularDelivery', Number(b.dataset.an), motivo)); aviso('Delivery anulado.', 'ok'); dlLista(); } catch (e) { fallo(e); }
+  });
+}
+
+/* Delivery sin venta */
+function dialogoDeliveryLibre(alTerminar) {
+  const d = S.dDl, sedes = misSedesDl();
+  if (!d.motorizados.some(m => m.activo)) return aviso('Primero registra los motorizados (pestaña Motorizados).', 'error');
+  abrirModal(`<h2>Delivery sin venta</h2><p class="sub">Traslados, buscar mercancía, diligencias o la entrega de una nota ya cobrada. Se le paga ahora o se le acumula al motorizado.</p>
+    <form id="fDl" class="grid2" style="margin-top:12px">
+      <label>Tienda<select name="sede">${sedes.map(s => `<option ${s.codigo === S.sede ? 'selected' : ''}>${esc(s.codigo)}</option>`).join('')}</select></label>
+      <label>Tipo<select name="tipo">${['TRASLADO', 'PROVEEDOR', 'DILIGENCIA', 'NOTA_PREVIA'].map(k => `<option value="${k}">${TIPOS_DL[k]}</option>`).join('')}</select></label>
+      <label>Motorizado<select name="motorizadoId" required><option value="">— Elige —</option></select></label>
+      <label>Monto $<input name="monto" type="number" min="0.01" step="0.01" required></label>
+      <label id="dlDocL">N.º de traslado<input name="documento"></label>
+      <label>Detalle<input name="descripcion" placeholder="Ej. Ir al banco"></label>
+      <label id="dlPagaL" style="display:none">¿Quién paga?<select name="paga"><option value="TIENDA">La tienda (gasto)</option><option value="CLIENTE">El cliente (se le cobró aparte)</option><option value="DIRECTO">El cliente directo al motorizado</option></select></label>
+      <label id="dlModoL">Pago al motorizado<select name="modo"><option value="ACUMULADO">Acumular: se le paga después</option><option value="INMEDIATO">Pagar ahora</option></select></label>
+      <label id="dlOrL">Se paga desde<select name="origen"></select></label>
+      <label id="dlRefL">Referencia<input name="referencia"></label>
+      <div style="grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">${ico('check')} Registrar</button></div></form>`, 760);
+  const f = $('#fDl');
+  const pintar = () => {
+    const zona = ((S.ini.sedes || []).find(s => s.codigo === f.sede.value) || {}).zona || '';
+    const mSel = f.motorizadoId.value;
+    f.motorizadoId.innerHTML = '<option value="">— Elige —</option>' + d.motorizados.filter(m => m.activo && (!m.zona || m.zona === zona)).map(m => `<option value="${m.id}">${esc(m.nombre)}</option>`).join('');
+    f.motorizadoId.value = mSel;
+    const oSel = f.origen.value;
+    f.origen.innerHTML = `<option value="CAJA:USD">Efectivo de la caja ($)</option><option value="CAJA:BS">Efectivo de la caja (Bs a BCV)</option>`
+      + d.cuentas.filter(k => !k.zona || k.zona === zona).map(k => `<option value="CUENTA:${k.id}">${esc(k.nombre)} (${k.moneda === 'USD' ? '$' : 'Bs'})</option>`).join('');
+    if (oSel) f.origen.value = oSel;
+    const t = f.tipo.value;
+    $('#dlDocL').firstChild.textContent = { TRASLADO: 'N.º de traslado', PROVEEDOR: 'Proveedor', DILIGENCIA: 'Documento (opcional)', NOTA_PREVIA: 'N.º de la nota' }[t];
+    $('#dlPagaL').style.display = t === 'NOTA_PREVIA' ? '' : 'none';
+    if (t !== 'NOTA_PREVIA') f.paga.value = 'TIENDA';
+    const directo = f.paga.value === 'DIRECTO';
+    $('#dlModoL').style.display = directo ? 'none' : '';
+    $('#dlOrL').style.display = !directo && f.modo.value === 'INMEDIATO' ? '' : 'none';
+    $('#dlRefL').style.display = !directo && f.modo.value === 'INMEDIATO' && f.origen.value.startsWith('CUENTA') ? '' : 'none';
+  };
+  f.addEventListener('change', pintar);
+  pintar();
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const x = Object.fromEntries(new FormData(f).entries());
+    const [org, val] = (x.origen || 'CAJA:USD').split(':');
+    Object.assign(x, { origen: org, moneda: org === 'CAJA' ? val : '', cuentaId: org === 'CUENTA' ? Number(val) : '' });
+    try {
+      const r = await conCarga(call('registrarDeliveryLibre', x));
+      cerrarModal();
+      aviso(`Delivery ${r.numero} registrado${r.modo === 'ACUMULADO' ? ': se le acumula al motorizado.' : r.cuenta ? ', pagado desde ' + r.cuenta + '.' : '.'}`, 'ok');
+      S.motos = null;
+      if (alTerminar) alTerminar();
+    } catch (err) { fallo(err); }
+  };
+}
+
+/* Pagar al motorizado lo acumulado */
+async function dlPagar() {
+  const d = S.dDl;
+  const conDeuda = d.motorizados.filter(m => m.pendiente > 0);
+  const sel = S.dlMoto && d.motorizados.find(m => m.id === S.dlMoto) ? S.dlMoto : (conDeuda[0] || {}).id;
+  $('#dlCont').innerHTML = `<div class="kpis">${!conDeuda.length ? '<div class="kpi verde"><div class="t">Por pagar</div><b>$ 0,00</b><div class="var">no se le debe nada a ningún motorizado</div></div>'
+      : conDeuda.map(m => `<div class="kpi ${m.id === sel ? 'ambar' : ''}" data-m="${m.id}" style="cursor:pointer"><div class="t">${esc(m.nombre)} ${ico('envio')}</div><b>$ ${usd(m.pendiente)}</b><div class="var">${m.pendientes} delivery(s) por pagar</div></div>`).join('')}</div>
+    <div id="dlPagoCont"></div>`;
+  $$('[data-m]').forEach(k => k.onclick = () => { S.dlMoto = Number(k.dataset.m); dlPagar(); });
+  if (!sel) return;
+  S.dlMoto = sel;
+  const m = d.motorizados.find(x => x.id === sel);
+  let pend, pagos;
+  try { [pend, pagos] = await Promise.all([call('listarDeliveries', { estado: 'PENDIENTE', motorizadoId: sel }), call('listarPagosMotorizado', { motorizadoId: sel })]); } catch (e) { return fallo(e); }
+  if (S.vista !== 'delivery') return;
+  const sedes = misSedesDl();
+  const zona = pend.length ? ((S.ini.sedes || []).find(s => s.codigo === pend[0].sede) || {}).zona : m.zona;
+  $('#dlPagoCont').innerHTML = `<div class="panel"><h3 style="margin-top:0">${esc(m.nombre)}</h3>
+      <p class="det" style="margin:0 0 8px">${m.cedula ? 'C.I. ' + esc(m.cedula) + ' · ' : ''}${m.telefono ? 'Tel. ' + esc(m.telefono) + ' · ' : ''}${m.pagoMovil ? 'Pago móvil: <b>' + esc(m.pagoMovil) + '</b>' : 'sin pago móvil registrado'}</p>
+      ${!pend.length ? vacio('No tiene deliveries por pagar.', 'check') : `<div class="tabla-cont" style="max-height:40vh"><table><thead><tr><th><input type="checkbox" id="pgTodos" checked></th><th>Fecha</th><th>N.º</th><th>Tienda</th><th>Tipo</th><th>Documento</th><th>Paga</th><th class="num">Monto</th></tr></thead><tbody>
+        ${pend.slice().reverse().map(x => `<tr><td><input type="checkbox" class="pgSel" value="${x.id}" data-f="${x.fechaISO}" data-m="${x.monto}" checked></td><td>${esc(x.fecha)}</td><td class="mono">${esc(x.numero)}</td><td>${esc(x.sede)}</td>
+          <td>${TIPOS_DL[x.tipo] || esc(x.tipo)}</td><td class="mono">${esc(x.documento)}</td><td>${PAGA_DL[x.paga]}</td><td class="num">$ ${usd(x.monto)}</td></tr>`).join('')}</tbody></table></div>
+      <form id="fPg" class="fila-form" style="margin-top:12px;align-items:flex-end">
+        <label>Hasta el día<input type="date" id="pgHasta" value="${hoyISO()}"></label>
+        <label>Se paga desde<select name="origen"><optgroup label="Efectivo de la caja">${sedes.filter(s => s.zona === zona).map(s => `<option value="CAJA:USD:${s.codigo}">Caja ${esc(s.codigo)} ($)</option><option value="CAJA:BS:${s.codigo}">Caja ${esc(s.codigo)} (Bs a BCV)</option>`).join('')}</optgroup>
+          <optgroup label="Cuentas">${d.cuentas.filter(k => !k.zona || k.zona === zona).map(k => `<option value="CUENTA:${k.id}">${esc(k.nombre)} (${k.moneda === 'USD' ? '$' : 'Bs'})</option>`).join('')}</optgroup></select></label>
+        <label>Referencia<input name="referencia" style="width:140px"></label>
+        <div class="espacio"></div><div style="text-align:right"><small class="det">Total a pagar</small><div><b id="pgTot" style="font-size:20px"></b></div></div>
+        <button class="btn primario grande">${ico('check')} Pagar</button></form>`}</div>
+    ${pagos.length ? `<h3 style="margin:14px 0 6px">Pagos hechos</h3><div class="panel tabla-cont"><table><thead><tr><th>N.º</th><th>Fecha</th><th class="num">Deliveries</th><th class="num">Monto</th><th>Desde</th><th>Referencia</th><th></th></tr></thead><tbody>
+      ${pagos.map(p => `<tr class="${p.estado === 'ANULADO' ? 'anulada' : ''}"><td class="mono">${esc(p.numero)}<div class="det">${esc(p.usuario)}</div></td><td>${esc(p.fecha)}</td><td class="num">${p.cantidad}</td>
+        <td class="num">$ ${usd(p.monto)}${p.moneda === 'BS' ? `<div class="det">${bs(p.montoMoneda)}</div>` : ''}</td><td>${esc(p.cuenta)}</td><td class="mono">${esc(p.referencia)}</td>
+        <td>${p.estado === 'ANULADO' ? '<span class="est ANULADA">Anulado</span>' : `<button class="btn chico rojo" data-anp="${p.id}">Anular</button>`}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+  $$('[data-anp]').forEach(b => b.onclick = async () => {
+    const motivo = prompt('Motivo de la anulación del pago:');
+    if (!motivo) return;
+    try { await conCarga(call('anularPagoMotorizado', Number(b.dataset.anp), motivo)); aviso('Pago anulado: los deliveries vuelven a estar por pagar.', 'ok'); vDelivery($('#vista'), 'pagar'); } catch (e) { fallo(e); }
+  });
+  const f = $('#fPg');
+  if (!f) return;
+  const total = () => { let t = 0; $$('.pgSel').forEach(c => { if (c.checked) t += Number(c.dataset.m); }); $('#pgTot').textContent = '$ ' + usd(t); return t; };
+  $('#pgHasta').onchange = e => { $$('.pgSel').forEach(c => { c.checked = c.dataset.f <= e.target.value; }); total(); };
+  $('#pgTodos').onchange = e => { $$('.pgSel').forEach(c => { c.checked = e.target.checked; }); total(); };
+  $$('.pgSel').forEach(c => c.onchange = total);
+  total();
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const ids = $$('.pgSel').filter(c => c.checked).map(c => Number(c.value));
+    if (!ids.length) return aviso('Marca los deliveries que le vas a pagar.', 'error');
+    const [org, a, b] = f.origen.value.split(':');
+    const x = { motorizadoId: sel, ids, origen: org, referencia: f.referencia.value, moneda: org === 'CAJA' ? a : '', sede: org === 'CAJA' ? b : '', cuentaId: org === 'CUENTA' ? Number(a) : '' };
+    if (!confirm(`¿Pagarle $ ${usd(total())} a ${m.nombre} por ${ids.length} delivery(s)?`)) return;
+    try {
+      const r = await conCarga(call('pagarMotorizado', x));
+      aviso(`Pago ${r.numero}: $ ${usd(r.monto)} a ${m.nombre} desde ${r.cuenta}.${r.pagoMovil ? ' Pago móvil: ' + r.pagoMovil : ''}`, 'ok');
+      S.motos = null;
+      vDelivery($('#vista'), 'pagar');
+    } catch (err) { fallo(err); }
+  };
+}
+
+/* Reporte semanal (lunes a domingo) */
+async function dlReporte() {
+  const sem = S.dlSem = S.dlSem || lunesDe(hoyISO());
+  let r;
+  try { r = await call('reporteDelivery', { desde: sem, hasta: masDias(sem, 6) }); } catch (e) { return fallo(e); }
+  if (S.vista !== 'delivery') return;
+  const t = r.totales;
+  const fila = (n, o) => `<tr><td><b>${esc(n)}</b></td><td class="num">${o.cantidad}</td><td class="num">$ ${usd(o.tienda)}</td><td class="num">$ ${usd(o.cliente)}</td><td class="num">$ ${usd(o.directo)}</td>
+    <td class="num"><b>$ ${usd(o.total)}</b></td><td class="num">$ ${usd(o.pagado)}</td><td class="num ${o.pendiente ? 'rojo' : ''}">$ ${usd(o.pendiente)}</td></tr>`;
+  const cab = `<thead><tr><th></th><th class="num">Deliveries</th><th class="num">Pagó la tienda</th><th class="num">Cobrado a clientes</th><th class="num">Cliente directo</th><th class="num">Total</th><th class="num">Pagado al motorizado</th><th class="num">Por pagar</th></tr></thead>`;
+  const tablas = `<h3 style="margin:14px 0 6px">Por motorizado</h3><div class="panel tabla-cont"><table>${cab.replace('<th></th>', '<th>Motorizado</th>')}<tbody>${r.motorizados.map(o => fila(o.motorizado, o)).join('')}${fila('Total', t)}</tbody></table></div>
+    <h3 style="margin:14px 0 6px">Por tienda</h3><div class="panel tabla-cont"><table>${cab.replace('<th></th>', '<th>Tienda</th>')}<tbody>${r.tiendas.map(o => fila(o.sede, o)).join('')}${fila('Total', t)}</tbody></table></div>`;
+  $('#dlCont').innerHTML = `<div class="panel"><div class="fila-form"><button class="btn" id="rsAnt">‹ Semana anterior</button>
+      <b style="padding:0 8px">Semana del lunes ${fDl(r.desde)} al domingo ${fDl(r.hasta)}</b><button class="btn" id="rsSig">Semana siguiente ›</button>
+      <div class="espacio"></div><button class="btn" id="rsImp">${ico('imprimir')} Imprimir</button></div></div>
+    ${!t.cantidad ? vacio('No hubo deliveries esa semana.', 'envio') : `<div class="kpis"><div class="kpi"><div class="t">Deliveries</div><b>${t.cantidad}</b><div class="var">total $ ${usd(t.total)}</div></div>
+      <div class="kpi rojo"><div class="t">Pagó la tienda (gasto)</div><b>$ ${usd(t.tienda)}</b></div><div class="kpi verde"><div class="t">Cobrado a clientes</div><b>$ ${usd(t.cliente)}</b><div class="var">+ $ ${usd(t.directo)} directo al motorizado</div></div>
+      <div class="kpi ${t.pendiente ? 'ambar' : ''}"><div class="t">Por pagar a motorizados</div><b>$ ${usd(t.pendiente)}</b><div class="var">pagado $ ${usd(t.pagado)}</div></div></div>${tablas}`}`;
+  $('#rsAnt').onclick = () => { S.dlSem = masDias(sem, -7); dlReporte(); };
+  $('#rsSig').onclick = () => { S.dlSem = masDias(sem, 7); dlReporte(); };
+  $('#rsImp').onclick = () => vistaImpresion('Reporte de delivery', `Semana del ${fDl(r.desde)} al ${fDl(r.hasta)}`, `<!doctype html><html><head><meta charset="utf-8"><style>${ESTILO_DOC}</style></head><body>
+    <h2>Reporte de delivery · semana del ${fDl(r.desde)} al ${fDl(r.hasta)}</h2>${tablas.replace(/class="panel tabla-cont"/g, '')}
+    <h3>Detalle</h3><table><thead><tr><th>Fecha</th><th>N.º</th><th>Tienda</th><th>Motorizado</th><th>Tipo</th><th>Documento</th><th>Paga</th><th class="n">Monto</th><th>Estado</th></tr></thead><tbody>
+    ${r.detalle.map(x => `<tr><td>${esc(x.fecha)}</td><td>${esc(x.numero)}</td><td>${esc(x.sede)}</td><td>${esc(x.motorizado)}</td><td>${TIPOS_DL[x.tipo] || esc(x.tipo)}</td><td>${esc(x.documento)}</td><td>${PAGA_DL[x.paga]}</td><td class="n">$ ${usd(x.monto)}</td><td>${(EST_DL[x.estado] || [x.estado])[0]}</td></tr>`).join('')}</tbody></table></body></html>`);
+}
+
+/* Motorizados */
+function dlMotos() {
+  const d = S.dDl, pagar = puede('delivery_pagar');
+  $('#dlCont').innerHTML = `${pagar ? `<div class="panel"><h3 style="margin-top:0">Nuevo motorizado</h3>${formMoto({})}</div>` : ''}
+    ${!d.motorizados.length ? vacio('No hay motorizados registrados.', 'envio') : `<div class="panel tabla-cont"><table><thead><tr><th>Nombre</th><th>Cédula</th><th>Teléfono</th><th>Pago móvil</th><th>Zona</th><th class="num">Por pagar</th><th>Estado</th><th></th></tr></thead><tbody>
+      ${d.motorizados.map(m => `<tr class="${m.activo ? '' : 'anulada'}"><td><b>${esc(m.nombre)}</b></td><td>${esc(m.cedula)}</td><td>${esc(m.telefono)}</td><td>${esc(m.pagoMovil)}</td><td>${esc(m.zona ? m.zona.charAt(0) + m.zona.slice(1).toLowerCase() : 'Todas')}</td>
+        <td class="num">${m.pendiente ? '$ ' + usd(m.pendiente) : ''}</td><td>${m.activo ? 'Activo' : 'Inactivo'}</td><td>${pagar ? `<button class="btn chico" data-ed="${m.id}">${ico('lapiz')} Editar</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`}`;
+  const enlazar = () => $$('form[data-moto]').forEach(f => f.onsubmit = async e => {
+    e.preventDefault();
+    const x = Object.fromEntries(new FormData(f).entries());
+    x.activo = x.activo !== 'false';
+    try { await conCarga(call('guardarMotorizado', x)); cerrarModal(); aviso('Motorizado guardado.', 'ok'); S.motos = null; vDelivery($('#vista'), 'motos'); } catch (err) { fallo(err); }
+  });
+  $$('[data-ed]').forEach(b => b.onclick = () => {
+    abrirModal(`<h2>Editar motorizado</h2>${formMoto(d.motorizados.find(m => m.id === Number(b.dataset.ed)))}`, 760);
+    enlazar();
+  });
+  enlazar();
+}
+function formMoto(m) {
+  const zonas = S.dDl.zonas;
+  return `<form data-moto class="fila-form" style="align-items:flex-end;flex-wrap:wrap"><input type="hidden" name="id" value="${m.id || ''}">
+    <label>Nombre<input name="nombre" required value="${esc(m.nombre || '')}"></label>
+    <label style="flex:0 0 140px">Cédula<input name="cedula" value="${esc(m.cedula || '')}"></label>
+    <label style="flex:0 0 150px">Teléfono<input name="telefono" value="${esc(m.telefono || '')}"></label>
+    <label>Pago móvil (banco, teléfono, cédula)<input name="pagoMovil" value="${esc(m.pagoMovil || '')}"></label>
+    <label style="flex:0 0 150px">Zona<select name="zona"><option value="">Todas</option>${zonas.map(z => `<option value="${esc(z)}" ${m.zona === z ? 'selected' : ''}>${esc(z.charAt(0) + z.slice(1).toLowerCase())}</option>`).join('')}</select></label>
+    ${m.id ? `<label style="flex:0 0 100px">Activo<select name="activo"><option value="true">Sí</option><option value="false" ${m.activo === false ? 'selected' : ''}>No</option></select></label>` : ''}
+    <button class="btn primario">${m.id ? 'Guardar' : 'Agregar'}</button></form>`;
+}
+</script>

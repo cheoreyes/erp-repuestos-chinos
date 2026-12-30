@@ -1,0 +1,236 @@
+<script>
+/* ERP Repuestos Chinos — Compras a proveedores (recepción en la tienda) y cuentas por pagar. */
+'use strict';
+
+const CONDICIONES_UI = [['CONTADO', 'Contado'], ['CREDITO', 'Crédito'], ['CONSIGNACION', 'Consignación']];
+
+function vCompras(v, tab) {
+  tab = tab || S.compraTab || (puede('compra_registrar') ? 'nueva' : 'lista');
+  S.compraTab = tab;
+  v.innerHTML = `<div class="cabecera"><div><h2>Compras a proveedores</h2><small>La mercancía entra a la tienda que compra y el costo se actualiza con el último costo</small></div></div>
+    <div class="tabs">${puede('compra_registrar') ? `<button data-t="nueva" class="${tab === 'nueva' ? 'activo' : ''}">Nueva compra</button>` : ''}
+      ${puede('compra_ver') ? `<button data-t="lista" class="${tab === 'lista' ? 'activo' : ''}">Compras registradas</button>` : ''}
+      ${puede('cxp') ? `<button data-t="cxp">Por pagar</button>` : ''}</div><div id="cpCont"></div>`;
+  $$('.tabs button', v).forEach(b => b.onclick = () => b.dataset.t === 'cxp' ? ir('cxp') : vCompras(v, b.dataset.t));
+  if (tab === 'nueva') compraNueva(); else compraLista();
+}
+
+async function compraNueva() {
+  const c = S.compra;
+  c.condicion = c.condicion || 'CONTADO';
+  c.fechaFactura = c.fechaFactura || hoyISO();
+  let provs = S.provs;
+  if (!provs) { try { provs = S.provs = await call('listarProveedores'); } catch (e) { provs = []; } }
+  const costos = puede('ver_costos') || puede('compra_registrar');
+  $('#cpCont').innerHTML = `<div class="panel">
+      <div class="fila-form">
+        <label style="flex:2 1 220px">Proveedor<input id="cpProv" list="cpLProv" value="${esc(c.proveedor || '')}" placeholder="Ej: KEN"></label>
+        <label>Nº factura / nota del proveedor<input id="cpFac" value="${esc(c.factura || '')}" placeholder="FAC-4425"></label>
+        <label style="flex:0 0 160px">Fecha de la factura<input id="cpFecha" type="date" value="${esc(c.fechaFactura)}"></label>
+        <label style="flex:0 0 110px">Tienda<input value="${esc(S.sede)}" readonly></label>
+      </div>
+      <div class="fila-form" style="margin-top:12px">
+        <div><small style="font-weight:600;display:block;margin-bottom:5px">Condición</small><div class="segmento" id="cpCond">${CONDICIONES_UI.map(o => `<button data-c="${o[0]}" class="${c.condicion === o[0] ? 'activo' : ''}">${o[1]}</button>`).join('')}</div></div>
+        <label style="flex:0 0 130px" id="cpDiasL">Días de crédito<input id="cpDias" type="number" min="0" step="1" value="${c.dias !== undefined ? esc(c.dias) : S.ini.diasCreditoProveedor}"></label>
+        <div id="cpVence" class="det" style="padding-bottom:10px"></div>
+        <label style="flex:2 1 220px">Observación<input id="cpObs" value="${esc(c.observacion || '')}"></label>
+      </div>
+      <datalist id="cpLProv">${provs.map(p => `<option value="${esc(p)}">`).join('')}</datalist>
+    </div>
+    <div class="panel"><div class="cabecera" style="margin-bottom:10px"><h3 style="margin:0">Artículos recibidos</h3><div class="espacio"></div>
+        ${puede('articulo_editar') ? `<button class="btn chico" id="cpNuevoArt">${ico('nuevo')} Crear artículo</button>` : ''}</div>
+      <label>Agregar artículo ${pickerHtml('cpPick')}</label>
+      <div id="cpItems" style="margin-top:12px"></div>
+      <div style="display:flex;align-items:center;gap:10px;margin-top:14px"><button class="btn" id="cpVaciar">Vaciar</button><div class="espacio"></div>
+        <div class="num" style="margin-right:8px"><small>Total de la compra</small><div style="font-size:22px;font-weight:800" id="cpTotal">$ 0,00</div></div>
+        <button class="btn primario grande" id="cpOk">${ico('check')} Registrar compra</button></div></div>`;
+  const guardar = () => Object.assign(c, { proveedor: $('#cpProv').value, factura: $('#cpFac').value, fechaFactura: $('#cpFecha').value, dias: $('#cpDias').value, observacion: $('#cpObs').value });
+  const pintarCond = () => {
+    $$('#cpCond button').forEach(b => b.classList.toggle('activo', b.dataset.c === c.condicion));
+    const cred = c.condicion !== 'CONTADO';
+    $('#cpDiasL').classList.toggle('oculto', !cred);
+    const f = new Date(($('#cpFecha').value || hoyISO()) + 'T12:00:00'); f.setDate(f.getDate() + (Number($('#cpDias').value) || 0));
+    $('#cpVence').innerHTML = cred ? `${ico('calendario')} Vence el <b>${f.toLocaleDateString('es-VE')}</b>` : `${ico('check')} Se registra como pagada`;
+  };
+  $$('#cpCond button').forEach(b => b.onclick = () => { c.condicion = b.dataset.c; pintarCond(); });
+  $('#cpDias').oninput = pintarCond; $('#cpFecha').onchange = pintarCond;
+  $$('#cpCont input').forEach(i => i.addEventListener('change', guardar));
+  pintarCond();
+  const repintar = () => {
+    let total = 0;
+    $('#cpItems').innerHTML = !c.items.length ? `<div class="vacio">${ico('bolsa')}Busca los artículos de la factura y presiona Enter.</div>` : `<div class="tabla-cont"><table>
+      <thead><tr><th>Código</th><th>Artículo</th><th class="num">Stock ${esc(S.sede)}</th><th class="num">Cantidad</th>${costos ? '<th class="num">Costo anterior $</th>' : ''}<th class="num">Costo unitario $</th><th class="num">Total $</th><th></th></tr></thead><tbody>
+      ${c.items.map((it, n) => { const f = S.cat.porCodigo[it.codigo]; const ant = f && S.cat.i.COSTO_ACT !== undefined ? Number(val(f, 'COSTO_ACT')) : null; const t = r2(it.cantidad * (Number(it.costo) || 0)); total += t;
+        const dif = ant !== null && it.costo && Math.abs(it.costo - ant) > 0.004;
+        return `<tr><td class="mono">${esc(it.codigo)}</td><td>${esc(f ? val(f, 'ARTICULO') : '')}<div class="det">${esc(f ? val(f, 'APLICACION') : '')} · ${esc(f ? val(f, 'PROVEEDOR') : '')}</div></td>
+          <td class="num">${stockDe(it.codigo, S.sede)}</td><td class="num"><input class="cant" type="number" min="1" step="1" value="${it.cantidad}" data-q="${n}"></td>
+          ${costos ? `<td class="num det">${ant !== null ? usd(ant) : '—'}</td>` : ''}
+          <td class="num"><input class="cant" type="number" min="0" step="0.01" value="${it.costo || ''}" data-k="${n}" style="${dif ? 'border-color:var(--ambar)' : ''}">${dif ? `<div class="det ${it.costo > ant ? 'rojo' : 'verde'}">${it.costo > ant ? '▲' : '▼'} ${usd(Math.abs(it.costo - ant) / (ant || 1) * 100)}%</div>` : ''}</td>
+          <td class="num"><b>${usd(t)}</b></td><td><button class="icono" data-x="${n}" title="Quitar">${ico('x')}</button></td></tr>`; }).join('')}</tbody></table></div>`;
+    $('#cpTotal').textContent = '$ ' + usd(total);
+    $$('#cpItems [data-q]').forEach(i => i.onchange = () => { c.items[i.dataset.q].cantidad = Math.max(1, Math.floor(Number(i.value) || 1)); repintar(); });
+    $$('#cpItems [data-k]').forEach(i => i.onchange = () => { c.items[i.dataset.k].costo = Math.max(0, Number(i.value) || 0); repintar(); });
+    $$('#cpItems [data-x]').forEach(b => b.onclick = () => { c.items.splice(Number(b.dataset.x), 1); repintar(); });
+  };
+  activarPicker('cpPick', cod => {
+    const it = c.items.find(x => x.codigo === cod);
+    if (it) it.cantidad++;
+    else { const f = S.cat.porCodigo[cod]; c.items.push({ codigo: cod, cantidad: 1, costo: f && S.cat.i.COSTO_ACT !== undefined ? Number(val(f, 'COSTO_ACT')) || '' : '' }); }
+    repintar();
+  }, () => S.sede);
+  repintar();
+  if ($('#cpNuevoArt')) $('#cpNuevoArt').onclick = () => { guardar(); fichaEditar(null); };
+  $('#cpVaciar').onclick = () => { if (confirm('¿Vaciar la compra?')) { S.compra = { items: [] }; compraNueva(); } };
+  $('#cpOk').onclick = async () => {
+    guardar();
+    if (c.items.some(i => !(Number(i.costo) > 0))) return aviso('Indica el costo unitario de todos los artículos.', 'error');
+    try {
+      const r = await conCarga(call('registrarCompra', { sede: S.sede, proveedor: c.proveedor, factura: c.factura, fechaFactura: c.fechaFactura, condicion: c.condicion,
+        dias: c.dias, observacion: c.observacion, items: c.items }));
+      S.compra = { items: [] };
+      await refrescarExistencias();
+      if (r.costos.length) { S.cat = null; if (store) store.removeItem('rch_cat'); await cargarDatos(); }
+      resultadoCompra(r);
+      vCompras($('#vista'), 'nueva');
+    } catch (e) { fallo(e); }
+  };
+}
+function resultadoCompra(r) {
+  const revisar = r.costos.filter(x => x.revisar);
+  abrirModal(`<div class="exito" style="text-align:left"><div style="display:flex;gap:14px;align-items:center"><div class="circulo" style="margin:0">${ico('check')}</div>
+      <div><h2 style="margin:0">Compra ${esc(r.numero)} registrada</h2><p class="sub" style="margin:2px 0 0">Total $ ${usd(r.total)} · la mercancía ya está en ${esc(S.sede)}</p></div></div></div>
+    ${r.costos.length ? `<h3 style="margin-top:16px">Costos actualizados (${r.costos.length})</h3>
+      ${revisar.length ? `<div class="nota alerta" style="margin-bottom:10px">${ico('alerta')} ${revisar.length} artículo(s) quedaron con precio por debajo del sugerido. Revisa su precio de venta.</div>` : ''}
+      <div class="tabla-cont"><table><thead><tr><th>Código</th><th>Artículo</th><th class="num">Costo anterior</th><th class="num">Costo nuevo</th><th class="num">Sugerido</th><th class="num">Precio actual</th><th></th></tr></thead><tbody>
+      ${r.costos.map(x => `<tr><td class="mono">${esc(x.codigo)}</td><td>${esc(x.articulo)}</td><td class="num">${usd(x.costoAnterior)}</td><td class="num ${x.costoNuevo > x.costoAnterior ? 'rojo' : 'verde'}"><b>${usd(x.costoNuevo)}</b></td>
+        <td class="num">${x.sugerido !== null ? usd(x.sugerido) : '—'}</td><td class="num ${x.revisar ? 'rojo' : ''}"><b>${usd(x.precio)}</b></td>
+        <td>${puede('articulo_editar') ? `<button class="btn chico" data-ed="${esc(x.codigo)}">${ico('lapiz')} Precio</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+    : '<p class="nota" style="margin-top:14px">Ningún costo cambió con esta compra.</p>'}
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn" id="rcImp">${ico('imprimir')} Comprobante</button><button class="btn primario" data-cerrar>Listo</button></div>`, 900);
+  $('#rcImp').onclick = () => imprimirCompra(r.id);
+  $$('[data-ed]').forEach(b => b.onclick = async () => { try { fichaEditar(await conCarga(call('getArticulo', b.dataset.ed))); } catch (e) { fallo(e); } });
+}
+
+function compraLista() {
+  const f = S.fCompras = S.fCompras || { texto: '', estado: '', desde: hoyISO(Date.now() - 30 * 864e5), hasta: hoyISO(), sede: S.sede };
+  const sedes = S.ini.sedes.filter(s => S.ses.verOtras || S.ses.sedes[0] === '*' || S.ses.sedes.includes(s.codigo));
+  $('#cpCont').innerHTML = `<div class="panel fila-form">
+      <label style="flex:2 1 220px">Buscar (número, proveedor o factura, con *)<input id="clTxt" placeholder="orient*fac-44"></label>
+      <label style="flex:0 0 150px">Tienda<select id="clSede"><option value="">Todas</option>${sedes.map(s => `<option value="${esc(s.codigo)}">${esc(s.codigo)}</option>`).join('')}</select></label>
+      <label style="flex:0 0 150px">Estado<select id="clEst"><option value="">Todos</option><option value="POR_PAGAR">Por pagar</option><option>PAGADA</option><option>ANULADA</option></select></label>
+      <label style="flex:0 0 150px">Desde<input id="clDesde" type="date"></label><label style="flex:0 0 150px">Hasta<input id="clHasta" type="date"></label>
+      <button class="btn primario" id="clIr">${ico('buscar')} Buscar</button></div><div id="clRes"></div>`;
+  $('#clTxt').value = f.texto; $('#clSede').value = f.sede; $('#clEst').value = f.estado; $('#clDesde').value = f.desde; $('#clHasta').value = f.hasta;
+  const cargar = async () => {
+    Object.assign(f, { texto: $('#clTxt').value, sede: $('#clSede').value, estado: $('#clEst').value, desde: $('#clDesde').value, hasta: $('#clHasta').value });
+    try {
+      const l = await conCarga(call('listarCompras', f));
+      const montos = l.length && l[0].total !== null;
+      $('#clRes').innerHTML = !l.length ? vacio('No hay compras con esos filtros.', 'bolsa') : `<div class="tabla-cont"><table>
+        <thead><tr><th>Compra</th><th>Factura</th><th>Proveedor</th><th>Condición</th><th>Vence</th>${montos ? '<th class="num">Monto $</th><th class="num">Saldo $</th>' : ''}<th>Estatus / traza</th><th></th></tr></thead><tbody>
+        ${l.map(c => `<tr class="clic" data-id="${c.id}"><td><b class="mono">${esc(c.numero)}</b><div class="det">${esc(c.fecha)}</div></td><td class="mono">${esc(c.factura)}<div class="det">${esc(c.fechaFactura)}</div></td>
+          <td><b>${esc(c.proveedor)}</b></td><td><span class="est ${c.condicion}">${esc(c.condicion)}</span>${c.dias ? `<div class="det">${c.dias} días</div>` : ''}</td>
+          <td>${esc(c.vence) || '—'}${c.diasParaVencer !== null ? `<div class="det ${c.diasParaVencer < 0 ? 'rojo' : c.diasParaVencer <= 7 ? 'ambar' : ''}">${c.diasParaVencer < 0 ? 'vencida hace ' + (-c.diasParaVencer) + ' d' : 'en ' + c.diasParaVencer + ' d'}</div>` : ''}</td>
+          ${montos ? `<td class="num"><b>${usd(c.total)}</b></td><td class="num ${c.saldo > 0 ? 'ambar' : ''}">${c.saldo ? usd(c.saldo) : ''}</td>` : ''}
+          <td><span class="est ${c.estado}">${esc(c.estado.replace('_', ' '))}</span> <span class="est ${c.traza}">${c.traza}</span>
+            <div class="traza">Cr: ${esc(c.registradoPor)}${c.traza === 'MODIFICADO' ? ` · Mod: ${esc(c.modificadoPor)} ${esc(c.fechaMod)}` : ' · sin modificaciones'}</div></td>
+          <td style="white-space:nowrap;text-align:right">${c.estado !== 'ANULADA' && puede('compra_modificar') ? `<button class="btn chico" data-ed="${c.id}">${ico('lapiz')} Editar</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+      $$('#clRes tr[data-id]').forEach(tr => tr.onclick = e => { const ed = e.target.closest('[data-ed]'); if (ed) { e.stopPropagation(); editarCompraDialog(ed.dataset.ed); } else detalleCompra(tr.dataset.id); });
+    } catch (e) { fallo(e); }
+  };
+  $('#clIr').onclick = cargar;
+  $('#clTxt').addEventListener('keydown', e => { if (e.key === 'Enter') cargar(); });
+  cargar();
+}
+async function detalleCompra(id) {
+  let c;
+  try { c = await conCarga(call('getCompra', id)); } catch (e) { return fallo(e); }
+  const activa = c.estado !== 'ANULADA';
+  abrirModal(`<div class="cabecera" style="margin-bottom:10px"><div><small>Compra · tienda ${esc(c.sede)}</small><h2 class="mono">${esc(c.numero)}</h2>
+      <div style="display:flex;gap:6px"><span class="est ${c.estado}">${esc(c.estado.replace('_', ' '))}</span><span class="est ${c.condicion}">${esc(c.condicion)}</span><span class="est ${c.traza}">${c.traza}</span></div></div><div class="espacio"></div>
+      <button class="btn" id="dcImp">${ico('imprimir')} Comprobante</button>
+      ${activa && puede('compra_modificar') ? `<button class="btn" id="dcEd">${ico('lapiz')} Editar</button>` : ''}
+      ${c.estado === 'POR_PAGAR' && puede('cxp') ? `<button class="btn verde" id="dcPag">${ico('dolar')} Pagar</button>` : ''}
+      ${activa && puede('compra_anular') ? `<button class="btn rojo" id="dcAn">${ico('x')} Anular</button>` : ''}</div>
+    <div class="grid3" style="margin-bottom:12px"><div><small>Proveedor</small><div><b>${esc(c.proveedor)}</b></div><div class="det">Factura ${esc(c.factura)} del ${esc(c.fechaFactura)}</div></div>
+      <div><small>Registrada</small><div>${esc(c.fecha)} por ${esc(c.registradoPor)}</div>${c.traza === 'MODIFICADO' ? `<div class="det">Modificada por ${esc(c.modificadoPor)} ${esc(c.fechaMod)}</div>` : ''}</div>
+      <div><small>Pago</small><div>${c.condicion === 'CONTADO' ? 'Contado' : `${c.dias} días · vence ${esc(c.vence)}`}</div><div class="det">Total $ ${usd(c.total)} · saldo $ ${usd(c.saldo)}</div></div></div>
+    ${c.observacion ? `<p class="nota">${esc(c.observacion)}</p>` : ''}${c.motivoAnulacion ? `<p class="nota peligro">Anulada: ${esc(c.motivoAnulacion)}</p>` : ''}
+    <div class="tabla-cont"><table><thead><tr><th>Código</th><th>Artículo</th><th class="num">Cantidad</th><th class="num">Costo anterior</th><th class="num">Costo $</th><th class="num">Total $</th></tr></thead><tbody>
+      ${c.items.map(i => `<tr><td class="mono">${esc(i.codigo)}</td><td>${esc(i.articulo)}<div class="det">${esc(i.aplicacion)}</div></td><td class="num">${i.cantidad}</td><td class="num det">${usd(i.costoAnterior)}</td><td class="num">${usd(i.costo)}</td><td class="num"><b>${usd(i.total)}</b></td></tr>`).join('')}</tbody>
+      <tfoot><tr><th colspan="5" class="num">Total</th><th class="num">$ ${usd(c.total)}</th></tr></tfoot></table></div>
+    ${c.pagos.length ? `<h3 style="margin-top:16px">Pagos al proveedor</h3><div class="tabla-cont"><table><thead><tr><th>Fecha</th><th>Método</th><th class="num">Monto $</th><th>Referencia</th><th>Usuario</th></tr></thead><tbody>
+      ${c.pagos.map(p => `<tr><td>${esc(p.fecha)}</td><td>${esc(p.metodo)}</td><td class="num">${usd(p.monto)}</td><td>${esc(p.referencia)}</td><td>${esc(p.usuario)}</td></tr>`).join('')}</tbody></table></div>` : ''}`, 960);
+  $('#dcImp').onclick = () => imprimirCompra(id);
+  if ($('#dcEd')) $('#dcEd').onclick = () => editarCompraDialog(id);
+  if ($('#dcPag')) $('#dcPag').onclick = () => pagarCompraDialog(c);
+  if ($('#dcAn')) $('#dcAn').onclick = async () => {
+    const m = prompt(`Motivo de la anulación de ${c.numero}. La mercancía sale de ${c.sede}:`, ''); if (m === null) return;
+    try { await conCarga(call('anularCompra', id, m)); await refrescarExistencias(); aviso(`Compra ${c.numero} anulada.`, 'ok'); cerrarModal(); ir(S.vista); } catch (e) { fallo(e); }
+  };
+}
+async function editarCompraDialog(id) {
+  let c;
+  try { c = await conCarga(call('getCompra', id)); } catch (e) { return fallo(e); }
+  const iso = d => { const p = String(d).split('/'); return p.length === 3 ? `${p[2]}-${p[1]}-${p[0]}` : ''; };
+  abrirModal(`<h2>Editar ${esc(c.numero)}</h2><p class="sub">Solo datos de la factura y del pago. Quedará la firma <b>MODIFICADO</b> y el antes/después en Auditoría.</p>
+    <div class="grid3" style="margin-top:12px"><label>Nº factura<input id="ecFac" value="${esc(c.factura)}"></label><label>Fecha factura<input id="ecFecha" type="date" value="${iso(c.fechaFactura)}"></label>
+      <label>Condición<select id="ecCond">${opciones(CONDICIONES_UI, c.condicion)}</select></label><label>Días de crédito<input id="ecDias" type="number" min="0" value="${c.dias}"></label>
+      <label style="grid-column:span 2">Observación<input id="ecObs" value="${esc(c.observacion)}"></label></div>
+    <label style="margin-top:12px">Motivo de la modificación (obligatorio)<textarea id="ecMot" rows="2"></textarea></label>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn" data-cerrar>Cancelar</button><button class="btn primario" id="ecOk">Guardar cambios</button></div>`, 760);
+  $('#ecOk').onclick = async () => {
+    try {
+      const r = await conCarga(call('modificarCompra', id, { factura: $('#ecFac').value, fechaFactura: $('#ecFecha').value, condicion: $('#ecCond').value, dias: $('#ecDias').value, observacion: $('#ecObs').value, motivo: $('#ecMot').value }));
+      aviso(r.sinCambios ? 'No hubo cambios.' : `Compra ${r.numero} modificada.`, 'ok'); cerrarModal(); ir(S.vista);
+    } catch (e) { fallo(e); }
+  };
+}
+function pagarCompraDialog(c) {
+  abrirModal(`<h2>Pagar ${esc(c.numero)}</h2><p class="sub">${esc(c.proveedor)} · factura ${esc(c.factura)} · saldo <b>$ ${usd(c.saldo)}</b> · vence ${esc(c.vence)}</p>
+    <div class="grid3" style="margin-top:12px"><label>Monto $<input id="pgMonto" type="number" min="0" step="0.01" value="${c.saldo}"></label>
+      <label>Método<select id="pgMet">${S.ini.metodos.map(m => `<option value="${esc(m.codigo)}">${esc(m.nombre)}</option>`).join('')}</select></label>
+      <label>Referencia<input id="pgRef" placeholder="Nº de transferencia, Zelle…"></label></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="btn" data-cerrar>Cancelar</button><button class="btn verde" id="pgOk">${ico('check')} Registrar pago</button></div>`, 680);
+  $('#pgOk').onclick = async () => {
+    try { const r = await conCarga(call('pagarCompra', c.id, { monto: $('#pgMonto').value, metodo: $('#pgMet').value, referencia: $('#pgRef').value })); aviso(`Pago registrado. Saldo de ${r.numero}: $ ${usd(r.saldo)}.`, 'ok'); cerrarModal(); ir(S.vista); } catch (e) { fallo(e); }
+  };
+}
+async function imprimirCompra(id) {
+  try {
+    const c = await conCarga(call('getCompra', id));
+    vistaImpresion('Compra ' + c.numero, 'Comprobante de recepción de mercancía', `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(c.numero)}</title><style>${ESTILO_DOC}</style></head><body>
+      <div class="cab"><div><h1>${esc(c.empresa)}</h1><div>${esc(c.sedeRazon || c.sedeNombre)} ${c.sedeRif ? '· RIF ' + esc(c.sedeRif) : ''}</div><div>Recepción de compra en tienda ${esc(c.sede)}</div></div>
+        <div style="text-align:right"><h1>${esc(c.numero)}</h1><div>${esc(c.fecha)}</div><span class="est">${esc(c.estado.replace('_', ' '))} · ${esc(c.traza)}</span></div></div>
+      <div class="g"><div><b>Proveedor:</b> ${esc(c.proveedor)}</div><div><b>Factura:</b> ${esc(c.factura)} del ${esc(c.fechaFactura)}</div>
+        <div><b>Condición:</b> ${esc(c.condicion)}${c.condicion !== 'CONTADO' ? ` · ${c.dias} días · vence ${esc(c.vence)}` : ''}</div><div><b>Registrada por:</b> ${esc(c.registradoPor)}</div>
+        ${c.observacion ? `<div><b>Observación:</b> ${esc(c.observacion)}</div>` : ''}</div>
+      <table><thead><tr><th>#</th><th>Código</th><th>Artículo</th><th class="n">Cantidad</th><th class="n">Costo $</th><th class="n">Total $</th></tr></thead><tbody>
+      ${c.items.map((i, n) => `<tr><td>${n + 1}</td><td>${esc(i.codigo)}</td><td>${esc(i.articulo)}</td><td class="n">${i.cantidad}</td><td class="n">${usd(i.costo)}</td><td class="n">${usd(i.total)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><th colspan="5" class="n">Total</th><th class="n">$ ${usd(c.total)}</th></tr></tfoot></table>
+      <div class="f"><div>Entregado por (proveedor)</div><div>Recibido por (${esc(c.sede)})</div></div></body></html>`);
+  } catch (e) { fallo(e); }
+}
+
+/* ─────────── Cuentas por pagar ─────────── */
+async function vCxp(v) {
+  v.innerHTML = `<div class="cabecera"><div><h2>Cuentas por pagar</h2><small>Compras a crédito y en consignación, ordenadas por vencimiento</small></div><div class="espacio"></div>
+    ${puede('compra_registrar') ? `<button class="btn" id="cxNueva">${ico('bolsa')} Nueva compra</button>` : ''}</div><div id="cxCont"></div>`;
+  if ($('#cxNueva')) $('#cxNueva').onclick = () => { S.compraTab = 'nueva'; ir('compras'); };
+  try {
+    const l = await conCarga(call('listarCxp', ''));
+    const tot = l.reduce((a, c) => a + c.saldo, 0), ven = l.filter(c => c.diasParaVencer < 0).reduce((a, c) => a + c.saldo, 0), sem = l.filter(c => c.diasParaVencer >= 0 && c.diasParaVencer <= 7).reduce((a, c) => a + c.saldo, 0);
+    const porProv = {}; l.forEach(c => porProv[c.proveedor] = (porProv[c.proveedor] || 0) + c.saldo);
+    $('#cxCont').innerHTML = `<div class="kpis"><div class="kpi ambar"><div class="t">Total por pagar ${ico('cartera')}</div><b>$ ${usd(tot)}</b><div class="var">${l.length} facturas · ${Object.keys(porProv).length} proveedores</div></div>
+        <div class="kpi rojo"><div class="t">Vencido ${ico('alerta')}</div><b>$ ${usd(ven)}</b><div class="var">${l.filter(c => c.diasParaVencer < 0).length} facturas</div></div>
+        <div class="kpi azul"><div class="t">Vence en 7 días ${ico('calendario')}</div><b>$ ${usd(sem)}</b><div class="var">${l.filter(c => c.diasParaVencer >= 0 && c.diasParaVencer <= 7).length} facturas</div></div></div>
+      ${!l.length ? vacio('No hay cuentas por pagar.', 'check') : `<div class="tabla-cont"><table><thead><tr><th>Vence</th><th>Proveedor</th><th>Factura</th><th>Compra</th><th>Condición</th><th class="num">Total $</th><th class="num">Pagado $</th><th class="num">Saldo $</th><th></th></tr></thead><tbody>
+      ${l.map(c => `<tr><td><b>${esc(c.vence)}</b><div class="det ${c.diasParaVencer < 0 ? 'rojo' : c.diasParaVencer <= 7 ? 'ambar' : ''}">${c.diasParaVencer < 0 ? 'vencida hace ' + (-c.diasParaVencer) + ' días' : c.diasParaVencer === 0 ? 'vence hoy' : 'en ' + c.diasParaVencer + ' días'}</div></td>
+        <td><b>${esc(c.proveedor)}</b></td><td class="mono">${esc(c.factura)}</td><td class="mono">${esc(c.numero)}<div class="det">${esc(c.sede)}</div></td><td><span class="est ${c.condicion}">${esc(c.condicion)}</span></td>
+        <td class="num">${usd(c.total)}</td><td class="num">${usd(c.pagado)}</td><td class="num"><b>${usd(c.saldo)}</b></td>
+        <td style="white-space:nowrap;text-align:right"><button class="btn chico" data-ver="${c.id}">Ver</button> <button class="btn chico verde" data-pag="${c.id}">${ico('dolar')} Pagar</button></td></tr>`).join('')}</tbody></table></div>`}`;
+    $$('#cxCont [data-ver]').forEach(b => b.onclick = () => detalleCompra(b.dataset.ver));
+    $$('#cxCont [data-pag]').forEach(b => b.onclick = () => pagarCompraDialog(l.find(c => String(c.id) === b.dataset.pag)));
+  } catch (e) { fallo(e); }
+}
+</script>

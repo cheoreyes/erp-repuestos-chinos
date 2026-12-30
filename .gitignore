@@ -1,0 +1,32 @@
+# ERP Repuestos Chinos — qué NO se guarda en el repositorio
+
+# Dependencias y archivos generados
+node_modules/
+erp-supabase/supabase/.temp/
+erp-supabase/supabase/functions/erp/
+test/demo/
+
+# Configuración local de herramientas
+.claude/
+
+# Datos del negocio y de clientes, grabaciones y capturas (se guardan aparte, no en el código)
+/*.csv
+/*.xlsx
+/*.pdf
+/*.docx
+/*.zip
+/*.mkv
+/*.ogg
+/*.txt
+audio/
+capturas/
+referencias/
+*.mkv
+*.mp4
+*.ogg
+
+# Archivos que nunca deben subirse
+.env
+.env.*
+*.pem
+.clasprc.json

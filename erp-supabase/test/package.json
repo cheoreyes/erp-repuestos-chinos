@@ -1,0 +1,8 @@
+{
+  "name": "erp-rch-supabase-pruebas",
+  "private": true,
+  "description": "Pruebas del servidor del ERP sobre Postgres (PGlite). No se despliega.",
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.4"
+  }
+}

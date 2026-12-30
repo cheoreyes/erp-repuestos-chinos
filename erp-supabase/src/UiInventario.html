@@ -1,0 +1,611 @@
+<script>
+/* ERP Repuestos Chinos v2 — Inventario: búsqueda, ficha de artículo con sus proveedores, kárdex, ajustes, traslados, alertas de costo */
+'use strict';
+
+/* ─────────── 1. Búsqueda multi-tienda ─────────── */
+const CAMPOS_BUSQ = [['*', 'Toda la fila'], ['CI', 'Código interno'], ['CP', 'Código del proveedor'], ['DESC', 'Descripción'], ['APL', 'Aplicación'], ['MED', 'Medida'], ['CAT', 'Categoría'], ['OBS', 'Observación']];
+function vBuscar(v) {
+  const articulos = S.cat ? Object.keys(S.cat.porCI).length : 0;
+  v.innerHTML = `
+    <div class="cabecera"><div><h2>Búsqueda de repuestos</h2><small>${articulos.toLocaleString('es-VE')} artículos · ${(S.cat ? S.cat.filas.length : 0).toLocaleString('es-VE')} ítems por proveedor · ${tiendas().length} tiendas + tránsito</small></div>
+      <div class="espacio"></div>
+      ${puede('traslado_emitir') ? `<button class="btn" id="irTras">${ico('camion')} Traslado (${S.borrador.traslado.length})</button>` : ''}
+      ${puede('ajuste_solicitar') ? `<button class="btn" id="irAj">${ico('balanza')} Ajuste (${S.borrador.ajuste.length})</button>` : ''}
+    </div>
+    <div class="panel">
+      <div class="buscador">
+        <select id="bCampo">${CAMPOS_BUSQ.map(c => `<option value="${c[0]}">${c[1]}</option>`).join('')}</select>
+        <div class="caja-busq">${ico('buscar')}<input id="bQ" placeholder="Ej: filtro*aceite*chery   ·   bomba*agua*jac   ·   RCH000123" autocomplete="off"></div>
+        <select id="bProv" style="max-width:190px"><option value="">Todos los proveedores</option>${S.ini.proveedores.filter(p => p.activo).map(p => `<option>${esc(p.nombre)}</option>`).join('')}</select>
+        <label style="flex-direction:row;align-items:center;gap:6px;white-space:nowrap"><input type="checkbox" id="bSolo"> Con stock en ${esc(S.sede)}</label>
+      </div>
+      <div class="ayuda" style="display:flex;gap:18px;flex-wrap:wrap;justify-content:space-between"><span>Usa <code>*</code> para unir términos en cualquier orden. Los ítems del mismo código interno son equivalentes de distintos proveedores.</span>${leyendaPrecios()}</div>
+    </div>
+    <div id="bRes"></div>`;
+  $('#bCampo').value = S.busq.campo; $('#bQ').value = S.busq.q; $('#bSolo').checked = S.busq.solo; $('#bProv').value = S.busq.prov;
+  let t;
+  $('#bQ').addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { S.busq.q = $('#bQ').value; S.busq.pag = 0; pintarResultados(); }, 180); });
+  $('#bCampo').onchange = () => { S.busq.campo = $('#bCampo').value; S.busq.pag = 0; pintarResultados(); };
+  $('#bProv').onchange = () => { S.busq.prov = $('#bProv').value; S.busq.pag = 0; pintarResultados(); };
+  $('#bSolo').onchange = () => { S.busq.solo = $('#bSolo').checked; S.busq.pag = 0; pintarResultados(); };
+  if ($('#irTras')) $('#irTras').onclick = () => ir('traslados');
+  if ($('#irAj')) $('#irAj').onclick = () => ir('ajustes');
+  $('#bQ').focus();
+  pintarResultados();
+}
+
+function pintarResultados() {
+  const caja = $('#bRes'); if (!caja) return;
+  if (!S.busq.q.trim() && !S.busq.prov) { caja.innerHTML = vacio('Escribe para buscar en el catálogo.', 'buscar'); return; }
+  let res = filtrar(S.busq.q, S.busq.campo, 0, S.busq.prov);
+  if (S.busq.solo) res = res.filter(f => stockDe(val(f, 'ID'), S.sede) > 0);
+  const POR = 50, pags = Math.max(1, Math.ceil(res.length / POR));
+  S.busq.pag = Math.min(S.busq.pag, pags - 1);
+  const vista = res.slice(S.busq.pag * POR, (S.busq.pag + 1) * POR);
+  const ts = tiendas();
+  const costos = S.cat.i.C1 !== undefined;
+  let ciAnt = null;
+  const enListas = S.busq.q.trim() ? `<div class="panel" style="margin-top:12px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <span class="det">${res.length ? '¿Buscas otra marca o no hay existencia?' : '¿No está en el sistema?'}</span><button class="btn chico" id="bListas">${ico('libro')} Buscar «${esc(S.busq.q)}» en las listas de los proveedores</button></div><div id="bListasR"></div></div>` : '';
+  caja.innerHTML = !res.length ? vacio(`Sin resultados para «${esc(S.busq.q)}».`, 'buscar') + enListas : `
+    <div class="tabla-cont"><table>
+      <thead><tr><th>Código interno</th><th>Proveedor · código</th><th>Descripción / aplicación</th>
+        ${ts.map(s => `<th class="num ${s === S.sede ? 'mia' : ''}">${esc(s)}</th>`).join('')}
+        ${costos ? '<th class="num">Costo 1 / 2</th>' : ''}<th class="num">Precio 1 / 2</th><th></th></tr></thead>
+      <tbody>${vista.map(f => {
+        const id = val(f, 'ID'), ci = val(f, 'CI'), mismo = ci === ciAnt; ciAnt = ci;
+        const tr = enCamino(id);
+        const equiv = (S.cat.porCI[ci] || []).length;
+        return `<tr class="clic item-prov" data-id="${id}" data-ci="${esc(ci)}" style="--c:${esc(colorProv(val(f, 'PROV')))}">
+          <td class="mono">${mismo ? '<span class="det">〃</span>' : `<b>${esc(ci)}</b>${equiv > 1 ? `<div class="det">${equiv} proveedores</div>` : ''}`}</td>
+          <td>${provTag(val(f, 'PROV'))}<div class="mono det">${esc(val(f, 'CP'))}</div></td>
+          <td><b>${esc(val(f, 'DESC'))}</b><div class="det">${esc(val(f, 'APL'))}${val(f, 'MED') ? ' · ' + esc(val(f, 'MED')) : ''}</div></td>
+          ${ts.map(s => { const q = stockDe(id, s); return `<td class="stock ${q ? '' : 'cero'} ${s === S.sede ? 'mia' : ''}">${q}${tr[s] ? `<span class="transito" title="En tránsito hacia ${esc(s)}">+${tr[s]} en camino</span>` : ''}</td>`; }).join('')}
+          ${costos ? `<td class="num">$ ${usd(val(f, 'C1'))}<div class="det">$ ${usd(val(f, 'C2'))}</div></td>` : ''}
+          <td>${preciosHtml(val(f, 'P1'), p2De(f))}</td>
+          <td style="white-space:nowrap">
+            ${puede('traslado_emitir') ? `<button class="btn chico" data-add="traslado" title="Agregar a traslado">${ico('camion')}</button>` : ''}
+            ${puede('ajuste_solicitar') ? `<button class="btn chico" data-add="ajuste" title="Agregar a ajuste">${ico('balanza')}</button>` : ''}
+          </td></tr>`;
+      }).join('')}</tbody></table></div>
+    <div class="paginacion">${res.length.toLocaleString('es-VE')} ítems · página ${S.busq.pag + 1} de ${pags}
+      <button class="btn chico" id="pAnt" ${S.busq.pag ? '' : 'disabled'}>‹ Anterior</button><button class="btn chico" id="pSig" ${S.busq.pag < pags - 1 ? '' : 'disabled'}>Siguiente ›</button></div>${enListas}`;
+  if ($('#bListas')) $('#bListas').onclick = () => buscarListasEn(S.busq.q, '#bListasR', S.busq.prov);
+  $$('#bRes tr[data-id]').forEach(tr => tr.addEventListener('click', e => {
+    const add = e.target.closest('[data-add]');
+    if (add) { e.stopPropagation(); agregarBorrador(add.dataset.add, Number(tr.dataset.id)); return; }
+    fichaArticulo(tr.dataset.ci);
+  }));
+  if ($('#pAnt')) $('#pAnt').onclick = () => { S.busq.pag--; pintarResultados(); };
+  if ($('#pSig')) $('#pSig').onclick = () => { S.busq.pag++; pintarResultados(); };
+}
+
+function agregarBorrador(tipo, itemId) {
+  sumarItem(S.borrador[tipo], itemId, 1);
+  const f = itemDe(itemId);
+  aviso(`${f ? val(f, 'CI') + ' · ' + val(f, 'PROV') : itemId} agregado al ${tipo}.`, 'ok');
+  if ($('#irTras')) $('#irTras').innerHTML = `${ico('camion')} Traslado (${S.borrador.traslado.length})`;
+  if ($('#irAj')) $('#irAj').innerHTML = `${ico('balanza')} Ajuste (${S.borrador.ajuste.length})`;
+}
+
+/* ─────────── 2. Ficha de artículo: un código interno con sus proveedores ─────────── */
+async function fichaArticulo(ci) {
+  let a;
+  try { a = await conCarga(call('getArticulo', ci)); } catch (e) { return fallo(e); }
+  const ts = tiendas();
+  const editar = puede('articulo_editar');
+  const tarjeta = it => {
+    const tr = enCamino(it.id);
+    const sug = it.sugerido;
+    const bajo = sug && (it.precio1 + 0.009 < sug.sugerido1 || it.precio2 + 0.009 < sug.sugerido2);
+    return `<div class="item-card" style="--c:${esc(it.color)}">
+      <div class="fila">${provTag(it.proveedor, true)}<span class="mono"><b>${esc(it.codigoProveedor)}</b></span>${it.activo ? '' : '<span class="est ANULADO">Inactivo</span>'}
+        <div class="espacio"></div>
+        ${puede('kardex') ? `<button class="btn chico" data-kdx="${it.id}">${ico('libro')} Kárdex</button>` : ''}
+        ${puede('traslado_emitir') ? `<button class="btn chico" data-tr="${it.id}" title="Agregar a traslado">${ico('camion')}</button>` : ''}
+        ${editar ? `<button class="btn chico" data-ed="${it.id}">${ico('lapiz')} Editar</button>` : ''}</div>
+      <div class="mini-tabla">
+        ${ts.map(s => `<div><small>${esc(s)}</small><b class="${stockDe(it.id, s) > 0 ? 'verde' : ''}">${stockDe(it.id, s)}</b>${tr[s] ? `<small class="transito">+${tr[s]} en camino</small>` : ''}</div>`).join('')}
+        <div><small>Tránsito</small><b>${stockDe(it.id, 'TRANSITO')}</b></div>
+        <div><small class="p1">Precio 1 (divisas)</small><b class="p1">$ ${usd(it.precio1)}</b></div>
+        <div><small class="p2">Precio 2 (Bs)</small><b class="p2">$ ${usd(it.precio2)}</b>${tasa() ? `<small>${bs(it.precio2 * tasa())}</small>` : ''}</div>
+      </div>
+      ${it.costo1 !== undefined ? `<div class="mini-tabla">
+        <div><small>Costo 1</small><b>$ ${usd(it.costo1, 4)}</b>${it.costoAnterior && Math.abs(it.costoAnterior - it.costo1) > 0.00005 ? `<small>antes $ ${usd(it.costoAnterior, 4)}</small>` : ''}</div>
+        <div><small>Costo 2 (× ${usd(sug.implicito, 2)})</small><b>$ ${usd(it.costo2, 4)}</b></div>
+        <div><small>Costo reposición</small><b>$ ${usd(it.costoRepos, 4)}</b></div>
+        <div><small>Sugerido 1</small><b class="${it.precio1 + 0.009 < sug.sugerido1 ? 'error' : ''}">$ ${usd(sug.sugerido1)}</b></div>
+        <div><small>Sugerido 2</small><b class="${it.precio2 + 0.009 < sug.sugerido2 ? 'error' : ''}">$ ${usd(sug.sugerido2)}</b></div>
+        <div><small>Fecha del costo</small><b>${esc(it.fechaCosto || '—')}</b></div>
+      </div>${bajo && editar ? `<div class="nota alerta" style="margin-top:8px;display:flex;align-items:center;gap:10px">${ico('alerta')} El precio está por debajo del sugerido. <button class="btn chico" data-sug="${it.id}">Aplicar sugeridos</button></div>` : ''}` : ''}
+    </div>`;
+  };
+  abrirModal(`
+    <div class="cabecera"><div><small class="mono">${esc(a.codigoInterno)}</small><h2>${esc(a.descripcion)}</h2>
+      <small>${esc(a.aplicacion || 'Sin aplicación')} · ${esc(a.medida || 'Sin medida')} · ${esc(a.categoria || 'Sin categoría')}</small></div><div class="espacio"></div>
+      ${editar ? `<button class="btn" id="faEd">${ico('lapiz')} Editar artículo</button>` : ''}${editar || puede('articulo_crear') ? `<button class="btn primario" id="faItem">${ico('mas')} Agregar proveedor</button>` : ''}</div>
+    ${a.observacion ? `<p class="nota">${esc(a.observacion)}</p>` : ''}
+    <div style="margin:10px 0">${leyendaPrecios()}</div>
+    <div class="items-art">${a.items.map(tarjeta).join('') || '<div class="vacio">Este artículo no tiene ítems todavía.</div>'}</div>
+    ${a.historial.length ? `<h3 style="margin-top:18px">Histórico de costos y precios</h3><div class="tabla-cont"><table><thead><tr><th>Fecha</th><th>Proveedor</th><th>Campo</th><th class="num">Anterior</th><th class="num">Nuevo</th><th class="num">Variación</th><th>Documento</th><th>Usuario</th></tr></thead><tbody>
+      ${a.historial.map(h => `<tr><td>${esc(h.fecha)}</td><td>${provTag(h.proveedor)}</td><td>${esc(h.campo.replace('_', ' '))}</td><td class="num">$ ${usd(h.anterior, 4)}</td><td class="num"><b>$ ${usd(h.nuevo, 4)}</b></td>
+        <td class="num">${h.variacion === null ? '' : `<span class="var-costo ${h.variacion > 0 ? 'sube' : 'baja'}">${pct(h.variacion)}</span>`}</td><td class="mono">${esc(h.documento)}</td><td>${esc(h.usuario)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    <p class="sub" style="margin-top:10px">Última actualización: ${esc(a.actualizado || '—')} ${a.actualizadoPor ? 'por ' + esc(a.actualizadoPor) : ''}</p>`, 1040);
+  const porId = {}; a.items.forEach(i => porId[i.id] = i);
+  $$('[data-kdx]').forEach(b => b.onclick = () => { cerrarModal(); S.kardexItem = Number(b.dataset.kdx); ir('kardex'); });
+  $$('[data-tr]').forEach(b => b.onclick = () => { sumarItem(S.borrador.traslado, Number(b.dataset.tr), 1); aviso('Agregado al traslado.', 'ok'); });
+  $$('[data-ed]').forEach(b => b.onclick = () => formItem(a, porId[b.dataset.ed]));
+  $$('[data-sug]').forEach(b => b.onclick = async () => {
+    try { await conCarga(call('aplicarPreciosSugeridos', [Number(b.dataset.sug)])); aviso('Precios actualizados al sugerido.', 'ok'); await recargarCatalogo(); fichaArticulo(a.codigoInterno); } catch (e) { fallo(e); }
+  });
+  if ($('#faEd')) $('#faEd').onclick = () => formArticulo(a);
+  if ($('#faItem')) $('#faItem').onclick = () => formItem(a, null);
+}
+
+/**
+ * Muestra en el formulario el precio sugerido con las condiciones del proveedor junto a los precios escritos
+ * (Costo 1 → Precio 1, Costo 2 → Precio 2). Resuelve {p1, p2} con los elegidos, o null para volver a editar.
+ */
+async function ofrecerSugeridos(cont, proveedor, costo1, p1, p2, actuales) {
+  let s;
+  try { s = await conCarga(call('sugeridosPrecio', proveedor, Number(costo1))); } catch (e) { fallo(e); return null; }
+  const hay = p1 !== '' || p2 !== '';
+  const g = 'display:grid;grid-template-columns:1.3fr 1.2fr 1fr 1fr;gap:4px 12px;align-items:center';
+  const fila = (n, costo, sug, mio) => `<div style="${g};padding:6px 0;border-top:1px solid var(--borde)"><div><b class="p${n}">Precio ${n}</b> <span class="det">${n === 1 ? 'divisas' : 'bolívares'}</span></div>
+    <div class="num">Costo ${n} $ ${usd(costo, 4)}</div><div class="num"><b>$ ${usd(sug)}</b></div>
+    <div class="num">${mio === '' ? '<span class="det">— (sugerido)</span>' : `<b class="${Number(mio) + 0.009 < sug ? 'rojo' : ''}">$ ${usd(Number(mio))}</b>${Number(mio) + 0.009 < sug ? '<div class="det rojo">bajo el sugerido</div>' : ''}`}</div></div>`;
+  cont.innerHTML = `<div class="nota" style="margin:0"><b>Precio sugerido con las condiciones de ${esc(s.proveedor)}</b>
+    <div style="${g};margin-top:8px" class="det"><div></div><div class="num">Costo</div><div class="num">Sugerido</div><div class="num">${actuales ? 'Precio actual' : 'Escrito'}</div></div>
+    ${fila(1, s.costo1, s.sugerido1, p1)}${fila(2, s.costo2, s.sugerido2, p2)}
+    ${hay ? '' : '<div class="det">No escribiste precios: se usarán los sugeridos.</div>'}
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px"><button type="button" class="btn" data-sv="volver">Volver a editar</button>
+      ${hay ? `<button type="button" class="btn" data-sv="mios">${actuales ? 'Dejar los actuales' : 'Dejar los míos'}</button>` : ''}<button type="button" class="btn primario" data-sv="sug">${ico('check')} Usar los sugeridos</button></div></div>`;
+  cont.scrollIntoView({ block: 'nearest' });
+  return new Promise(res => $$('[data-sv]', cont).forEach(b => b.onclick = () => {
+    cont.innerHTML = '';
+    res(b.dataset.sv === 'volver' ? null : b.dataset.sv === 'sug' ? { p1: s.sugerido1, p2: s.sugerido2 } : { p1, p2 });
+  }));
+}
+
+/** Alta o edición del artículo (datos comunes a todos sus proveedores). Al crearlo se registra su primer proveedor. */
+async function formArticulo(a) {
+  const nuevo = !a;
+  a = a || { activo: true };
+  let cats = [];
+  try { cats = await conCarga(call('listarCategorias')); } catch (e) { fallo(e); }
+  const provs = S.ini.proveedores.filter(p => p.activo);
+  abrirModal(`<h2>${nuevo ? 'Nuevo artículo' : 'Editar ' + esc(a.codigoInterno)}</h2>
+    ${nuevo ? '<p class="sub">El código interno (RCH) se asigna automáticamente. Luego puedes agregarle otros proveedores equivalentes.</p>' : ''}
+    <form id="fArt" class="grid3" style="margin-top:12px">
+      <label style="grid-column:span 2">Descripción<input name="descripcion" value="${esc(a.descripcion)}" required></label>
+      <label>Categoría<input name="categoria" list="lCat" value="${esc(a.categoria)}"></label>
+      <label style="grid-column:span 2">Aplicación<input name="aplicacion" list="lVehA" value="${esc(a.aplicacion)}" placeholder="Ej: TIGGO 2 / ARAUCA 1.5"><datalist id="lVehA">${(S.vehiculos || []).map(x => `<option>${esc(x)}</option>`).join('')}</datalist></label>
+      <label>Medida<input name="medida" value="${esc(a.medida)}"></label>
+      <label style="grid-column:span 2">Observación<input name="observacion" value="${esc(a.observacion)}"></label>
+      <label>Activo<select name="activo"><option value="true">Sí</option><option value="false" ${a.activo === false ? 'selected' : ''}>No</option></select></label>
+      ${nuevo ? `<div style="grid-column:span 3"><h3 style="margin:6px 0 0">Primer proveedor</h3></div>
+      <label>Proveedor<select name="proveedor" required><option value="">— Selecciona —</option>${provs.map(p => `<option>${esc(p.nombre)}</option>`).join('')}</select></label>
+      <label>Código del proveedor<input name="codigoProveedor" required></label>
+      ${puede('ver_costos') ? '<label>Costo 1 $ (opcional)<input name="costo1" type="number" step="0.0001" min="0"></label>' : '<div></div>'}
+      <label><span class="p1">Precio 1 $ (divisas)</span><input name="precio1" type="number" step="0.01" min="0" placeholder="Sugerido"></label>
+      <label><span class="p2">Precio 2 $ (bolívares)</span><input name="precio2" type="number" step="0.01" min="0" placeholder="Sugerido"></label><div></div>
+      <p class="nota" style="grid-column:span 3">Si escribes el Costo 1, al guardar verás el precio sugerido del proveedor junto a los tuyos para elegir. Si no indicas precios, se usan los sugeridos. El artículo nace con existencia 0: dale entrada con una compra.</p>` : ''}
+      <div id="fArtSug" style="grid-column:span 3"></div>
+      <div id="fArtBtns" style="grid-column:span 3;display:flex;gap:8px;justify-content:flex-end"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Guardar</button></div>
+    </form>
+    <datalist id="lCat">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist>`, 820);
+  $('#fArt').addEventListener('submit', async e => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(e.target).entries());
+    if (nuevo && puede('ver_costos') && Number(d.costo1) > 0) {
+      $('#fArtBtns').hidden = true;
+      const el = await ofrecerSugeridos($('#fArtSug'), d.proveedor, d.costo1, d.precio1 || '', d.precio2 || '');
+      $('#fArtBtns').hidden = false;
+      if (!el) return;
+      d.precio1 = el.p1; d.precio2 = el.p2;
+    }
+    if (nuevo) { d.item = { proveedor: d.proveedor, codigoProveedor: d.codigoProveedor, costo1: d.costo1, precio1: d.precio1, precio2: d.precio2 }; } else d.codigoInterno = a.codigoInterno;
+    try {
+      const r = await conCarga(call('guardarArticulo', d, nuevo));
+      aviso(r.sinCambios ? 'No hubo cambios.' : `Artículo ${r.codigoInterno} guardado.`, 'ok');
+      await recargarCatalogo();
+      fichaArticulo(r.codigoInterno);
+    } catch (err) { fallo(err); }
+  });
+}
+
+/** Alta de un proveedor equivalente o edición de un ítem (código, costo, Precio 1, Precio 2). */
+function formItem(a, it) {
+  const nuevo = !it;
+  it = it || {};
+  const costos = puede('ver_costos');
+  const usados = a.items.map(i => i.proveedor);
+  const provs = S.ini.proveedores.filter(p => p.activo);
+  abrirModal(`<h2>${nuevo ? 'Agregar proveedor a ' : 'Editar ítem de '}${esc(a.codigoInterno)}</h2><p class="sub">${esc(a.descripcion)}</p>
+    <form id="fIt" class="grid3" style="margin-top:12px">
+      <label>Proveedor${nuevo ? `<select name="proveedor" required><option value="">— Selecciona —</option>${provs.map(p => `<option ${usados.includes(p.nombre) ? 'data-ya="1"' : ''}>${esc(p.nombre)}</option>`).join('')}</select>` : `<input value="${esc(it.proveedor)}" readonly>`}</label>
+      <label>Código del proveedor<input name="codigoProveedor" value="${esc(it.codigoProveedor)}" required></label>
+      ${costos ? `<label>Costo 1 $<input name="costo1" type="number" step="0.0001" min="0" value="${it.costo1 === undefined ? '' : it.costo1}"></label>` : '<div></div>'}
+      <label><span class="p1">Precio 1 $ (divisas)</span><input name="precio1" type="number" step="0.01" min="0" value="${it.precio1 === undefined ? '' : it.precio1}" placeholder="${nuevo ? 'Sugerido' : ''}"></label>
+      <label><span class="p2">Precio 2 $ (bolívares)</span><input name="precio2" type="number" step="0.01" min="0" value="${it.precio2 === undefined ? '' : it.precio2}" placeholder="${nuevo ? 'Sugerido' : ''}"></label>
+      ${nuevo ? '<div></div>' : `<label>Activo<select name="activo"><option value="true">Sí</option><option value="false" ${it.activo === false ? 'selected' : ''}>No</option></select></label>`}
+      ${!nuevo && it.sugerido ? `<p class="nota" style="grid-column:span 3">Sugeridos con el costo actual: <b class="p1">P1 $ ${usd(it.sugerido.sugerido1)}</b> · <b class="p2">P2 $ ${usd(it.sugerido.sugerido2)}</b>. Al cambiar el Costo 1 se recalculan el Costo 2 y la reposición, y al guardar se ofrecen los precios sugeridos con el costo nuevo.</p>` : ''}
+      <div id="fItSug" style="grid-column:span 3"></div>
+      <div id="fItBtns" style="grid-column:span 3;display:flex;gap:8px;justify-content:flex-end"><button type="button" class="btn" id="fItVolver">Volver</button><button class="btn primario">Guardar</button></div>
+    </form>`, 760);
+  $('#fItVolver').onclick = () => fichaArticulo(a.codigoInterno);
+  $('#fIt').addEventListener('submit', async e => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(e.target).entries());
+    const c1 = Number(d.costo1);
+    if (costos && c1 > 0 && (nuevo || Math.abs(c1 - (Number(it.costo1) || 0)) > 0.00001)) {
+      const actuales = !nuevo && Number(d.precio1) === Number(it.precio1) && Number(d.precio2) === Number(it.precio2);
+      $('#fItBtns').hidden = true;
+      const el = await ofrecerSugeridos($('#fItSug'), nuevo ? d.proveedor : it.proveedor, c1, d.precio1 || '', d.precio2 || '', actuales);
+      $('#fItBtns').hidden = false;
+      if (!el) return;
+      d.precio1 = el.p1; d.precio2 = el.p2;
+    }
+    if (nuevo) d.codigoInterno = a.codigoInterno; else d.id = it.id;
+    try {
+      const r = await conCarga(call('guardarItem', d, nuevo));
+      aviso(r.sinCambios ? 'No hubo cambios.' : 'Ítem guardado.', 'ok');
+      await recargarCatalogo();
+      fichaArticulo(a.codigoInterno);
+    } catch (err) { fallo(err); }
+  });
+}
+
+/* ─────────── 3. Kárdex ─────────── */
+function vKardex(v) {
+  v.innerHTML = `<div class="cabecera"><div><h2>Kárdex de movimientos</h2><small>Compras, traslados, tránsito, ajustes, pérdidas y devoluciones de cada ítem, con su saldo</small></div></div>
+    <div class="panel fila-form">
+      <label style="flex:2">Ítem ${pickerHtml('kPick')}</label>
+      <label>Almacén<select id="kAlm"><option value="">Todos</option>${almacenes().map(s => `<option>${esc(s)}</option>`).join('')}</select></label>
+      <label>Desde<input type="date" id="kDesde"></label><label>Hasta<input type="date" id="kHasta"></label>
+    </div><div id="kRes"></div>`;
+  const cargar = async id => {
+    S.kardexItem = id;
+    const f = itemDe(id);
+    try {
+      const filas = await conCarga(call('getKardex', id, { almacen: $('#kAlm').value, desde: $('#kDesde').value, hasta: $('#kHasta').value }));
+      const costo = filas.length && filas[0].costo !== undefined;
+      $('#kRes').innerHTML = `<div class="panel" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">${f ? etiquetaItem(f) + ' — <b>' + esc(val(f, 'DESC')) + '</b>' : 'Ítem ' + id}
+        <div class="espacio"></div>${almacenes().map(s => `<span class="chip"><small>${esc(s)}</small> <b>${stockDe(id, s)}</b></span>`).join('')}</div>` + (!filas.length ? '<div class="panel vacio">Sin movimientos con ese filtro.</div>' : `
+        <div class="tabla-cont"><table><thead><tr><th>Fecha</th><th>Almacén</th><th>Tipo</th><th>Documento</th><th class="num">Entrada</th><th class="num">Salida</th><th class="num">Saldo</th>${costo ? '<th class="num">Costo $</th>' : ''}<th>Usuario</th><th>Observación</th></tr></thead>
+        <tbody>${filas.slice().reverse().map(k => `<tr><td style="white-space:nowrap">${esc(k.fecha)}</td><td><b>${esc(k.almacen)}</b></td><td><span class="est ${k.entrada > 0 ? 'ENTRADA' : 'SALIDA'}">${esc(k.tipo.replace(/_/g, ' '))}</span></td>
+          <td class="mono">${esc(k.documento)}</td><td class="num">${k.entrada || ''}</td><td class="num">${k.salida || ''}</td><td class="num"><b>${k.saldo}</b></td>
+          ${costo ? `<td class="num">${usd(k.costo, 4)}</td>` : ''}<td>${esc(k.usuario)}</td><td class="det">${esc(k.observacion)}</td></tr>`).join('')}</tbody></table></div>`);
+    } catch (e) { fallo(e); }
+  };
+  activarPicker('kPick', id => cargar(id));
+  ['#kAlm', '#kDesde', '#kHasta'].forEach(s => $(s).onchange = () => S.kardexItem && cargar(S.kardexItem));
+  if (S.kardexItem) cargar(S.kardexItem);
+}
+
+/* ─────────── 4. Ajustes (positivos, negativos, pérdidas y devoluciones) ─────────── */
+function vAjustes(v, tab) {
+  tab = tab || (puede('ajuste_solicitar') ? 'nuevo' : 'lista');
+  v.innerHTML = `<div class="cabecera"><div><h2>Ajustes de inventario</h2><small>Todo ajuste requiere motivo, justificación y la autorización de otro supervisor</small></div></div>
+    <div class="tabs">${puede('ajuste_solicitar') ? `<button data-t="nuevo" class="${tab === 'nuevo' ? 'activo' : ''}">Nuevo ajuste</button>` : ''}
+      <button data-t="lista" class="${tab === 'lista' ? 'activo' : ''}">Solicitudes</button></div><div id="ajCont"></div>`;
+  $$('.tabs button', v).forEach(b => b.onclick = () => vAjustes(v, b.dataset.t));
+  if (tab === 'nuevo') ajNuevo(); else ajLista('PENDIENTE');
+}
+const CLASE_AJ = { AJUSTE: 'Ajuste', PERDIDA: 'Pérdida', DEVOLUCION: 'Devolución' };
+function ajNuevo() {
+  const st = S.ajTipo || 'NEGATIVO';
+  const motivos = S.ini.motivos.filter(m => m.tipo === st || m.tipo === 'AMBOS');
+  $('#ajCont').innerHTML = `<div class="panel">
+    <div class="fila-form">
+      <label>Tienda<input value="${esc(S.sede)}" readonly></label>
+      <label>Tipo<select id="ajTipo"><option value="NEGATIVO">➖ Negativo (sale)</option><option value="POSITIVO">➕ Positivo (entra)</option></select></label>
+      <label style="flex:2">Motivo<select id="ajMot"><option value="">— Selecciona —</option>${motivos.map(m => `<option value="${esc(m.motivo)}">${esc(m.motivo)} · ${CLASE_AJ[m.clase] || m.clase}</option>`).join('')}</select></label>
+    </div>
+    <label style="margin-top:10px">Justificación (obligatoria)<textarea id="ajJus" rows="2" placeholder="Explica qué pasó: conteo del día, pieza dañada al desembalar, devolución del cliente…">${esc(S.ajJus || '')}</textarea></label>
+    <label style="margin-top:10px">Agregar ítem ${pickerHtml('ajPick')}</label>
+    <div id="ajItems" style="margin-top:10px"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn" id="ajVaciar">Vaciar</button><button class="btn primario" id="ajEnviar">Enviar para autorización</button></div></div>`;
+  $('#ajTipo').value = st;
+  $('#ajTipo').onchange = () => { S.ajTipo = $('#ajTipo').value; S.ajJus = $('#ajJus').value; ajNuevo(); };
+  const repintar = () => { $('#ajItems').innerHTML = tablaItems(S.borrador.ajuste, S.sede, $('#ajTipo').value === 'NEGATIVO', 'ajTabla'); enlazarItems(S.borrador.ajuste, repintar, $('#ajItems')); };
+  activarPicker('ajPick', id => { sumarItem(S.borrador.ajuste, id, 1); repintar(); }, { almacen: () => S.sede });
+  repintar();
+  $('#ajVaciar').onclick = () => { S.borrador.ajuste = []; repintar(); };
+  $('#ajEnviar').onclick = async () => {
+    try {
+      const r = await conCarga(call('crearAjuste', { sede: S.sede, tipo: $('#ajTipo').value, motivo: $('#ajMot').value, justificacion: $('#ajJus').value, items: S.borrador.ajuste }));
+      S.borrador.ajuste = []; S.ajJus = '';
+      aviso(`Ajuste AJ-${r.id} enviado. Queda pendiente de autorización.`, 'ok');
+      vAjustes($('#vista'), 'lista');
+    } catch (e) { fallo(e); }
+  };
+}
+async function ajLista(estado) {
+  $('#ajCont').innerHTML = `<div class="panel fila-form"><label>Estado<select id="ajEst"><option value="">Todos</option><option>PENDIENTE</option><option>APROBADO</option><option>RECHAZADO</option></select></label></div><div id="ajTab"></div>`;
+  $('#ajEst').value = estado; $('#ajEst').onchange = () => ajLista($('#ajEst').value);
+  try {
+    const lista = await conCarga(call('listarAjustes', { estado }));
+    if (estado === 'PENDIENTE') marcarBadge('ajustes', lista.length);
+    $('#ajTab').innerHTML = !lista.length ? '<div class="panel vacio">No hay ajustes con ese filtro.</div>' : lista.map(a => `
+      <div class="panel"><div class="cabecera" style="margin:0 0 8px"><div><b class="mono">AJ-${a.id}</b> · ${esc(a.sede)} · <span class="est ${a.tipo}">${a.tipo}</span> · <span class="est">${CLASE_AJ[a.clase] || esc(a.clase)}</span> · <span class="est ${a.estado}">${a.estado}</span>
+        <div class="det">${esc(a.fecha)} · solicitado por <b>${esc(a.solicitadoPor)}</b>${a.resueltoPor ? ` · resuelto por <b>${esc(a.resueltoPor)}</b> ${esc(a.fechaResuelto)}` : ''}</div></div>
+        <div class="espacio"></div>${a.total !== null ? `<div class="num">Costo: <b>$ ${usd(a.total)}</b></div>` : ''}
+        ${a.estado === 'PENDIENTE' && puede('ajuste_aprobar') ? `<button class="btn verde" data-ap="${a.id}">Aprobar</button><button class="btn rojo" data-re="${a.id}">Rechazar</button>` : ''}</div>
+        <div><b>${esc(a.motivo)}</b> — ${esc(a.justificacion)}</div>${a.comentario ? `<div class="det">Comentario: ${esc(a.comentario)}</div>` : ''}
+        <div class="tabla-cont" style="margin-top:8px"><table><thead><tr><th>Código interno</th><th>Proveedor · código</th><th>Descripción</th><th class="num">Cantidad</th><th class="num">Stock actual ${esc(a.sede)}</th></tr></thead><tbody>
+        ${a.items.map(i => `<tr class="item-prov" style="--c:${esc(colorProv(i.proveedor))}"><td class="mono">${esc(i.codigoInterno)}</td><td>${provTag(i.proveedor)} <span class="mono">${esc(i.codigoProveedor)}</span></td><td>${esc(i.descripcion)}</td>
+          <td class="num">${a.tipo === 'NEGATIVO' ? '−' : '+'}${i.cantidad}</td><td class="num">${stockDe(i.itemId, a.sede)}</td></tr>`).join('')}
+        </tbody></table></div></div>`).join('');
+    $$('[data-ap]').forEach(b => b.onclick = () => resolverAj(b.dataset.ap, true));
+    $$('[data-re]').forEach(b => b.onclick = () => resolverAj(b.dataset.re, false));
+  } catch (e) { fallo(e); }
+}
+async function resolverAj(id, aprobar) {
+  const com = await pedirTexto(aprobar ? `Aprobar AJ-${id}` : `Rechazar AJ-${id}`, aprobar ? 'Comentario (opcional)' : 'Motivo del rechazo',
+    { boton: aprobar ? 'Aprobar y mover existencias' : 'Rechazar', clase: aprobar ? 'verde' : 'rojo', minimo: aprobar ? 0 : 3 });
+  if (com === null) return;
+  try {
+    await conCarga(call('resolverAjuste', id, aprobar, com));
+    aviso(`Ajuste AJ-${id} ${aprobar ? 'aprobado: existencias actualizadas' : 'rechazado'}.`, 'ok');
+    if (aprobar) await refrescarExistencias();
+    ajLista($('#ajEst').value);
+  } catch (e) { fallo(e); }
+}
+
+/* ─────────── 5. Traslados: origen → TRÁNSITO → destino ─────────── */
+function vTraslados(v, tab) {
+  const tabs = [];
+  if (puede('traslado_solicitar')) tabs.push(['pedir', 'Pedir mercancía']);
+  if (puede('traslado_emitir')) tabs.push(['nuevo', 'Enviar traslado']);
+  tabs.push(['solicitudes', 'Solicitudes']);
+  tabs.push(['lista', 'Traslados']);
+  tabs.push(['transito', 'En tránsito']);
+  if (puede('ajuste_aprobar')) tabs.push(['diferencias', 'Diferencias por resolver']);
+  tab = tab || S.trTab || tabs[0][0];
+  S.trTab = null;
+  v.innerHTML = `<div class="cabecera"><div><h2>Traslados entre tiendas</h2><small>Al emitir sale del origen y entra al almacén <b>TRÁNSITO</b> · al recibir sale de TRÁNSITO y entra al destino · genera cuenta interempresa a Costo 1</small></div></div>
+    <div class="tabs">${tabs.map(t => `<button data-t="${t[0]}" class="${tab === t[0] ? 'activo' : ''}">${t[1]}</button>`).join('')}</div><div id="trCont"></div>`;
+  $$('.tabs button', v).forEach(b => b.onclick = () => vTraslados(v, b.dataset.t));
+  ({ pedir: trPedir, solicitudes: () => trLista('SOLICITADO'), nuevo: trNuevo, lista: () => trLista(''), transito: () => trLista('EN_TRANSITO'), diferencias: () => trLista('DIFERENCIA') })[tab]();
+}
+function trNuevo() {
+  const destinos = S.ini.sedes.filter(s => s.codigo !== S.sede);
+  $('#trCont').innerHTML = `<div class="panel">
+    <div class="fila-form"><label>Origen<input value="${esc(S.sede)}" readonly></label>
+      <label>Destino<select id="trDest"><option value="">— Selecciona —</option>${destinos.map(s => `<option value="${esc(s.codigo)}">${esc(s.codigo)} · ${esc(s.nombre)}</option>`).join('')}</select></label>
+      <label style="flex:2">Observación<input id="trObs" placeholder="Ej: solicitado por el gerente de SJ"></label></div>
+    <label style="margin-top:10px">Agregar ítem ${pickerHtml('trPick')}</label>
+    <div id="trItems" style="margin-top:10px"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn" id="trVaciar">Vaciar</button><button class="btn primario" id="trEmitir">Emitir traslado</button></div></div>`;
+  if (S.trDest) $('#trDest').value = S.trDest;
+  $('#trDest').onchange = () => S.trDest = $('#trDest').value;
+  const repintar = () => { $('#trItems').innerHTML = tablaItems(S.borrador.traslado, S.sede, true, 'trTabla'); enlazarItems(S.borrador.traslado, repintar, $('#trItems')); };
+  activarPicker('trPick', id => { sumarItem(S.borrador.traslado, id, 1); repintar(); }, { almacen: () => S.sede });
+  repintar();
+  $('#trVaciar').onclick = () => { S.borrador.traslado = []; repintar(); };
+  $('#trEmitir').onclick = async () => {
+    const falta = S.borrador.traslado.filter(i => i.cantidad > stockDe(i.itemId, S.sede));
+    if (falta.length) return aviso(`Stock insuficiente en ${S.sede} para: ${falta.map(f => { const x = itemDe(f.itemId); return x ? val(x, 'CI') + ' ' + val(x, 'PROV') : f.itemId; }).join(', ')}`, 'error');
+    try {
+      const r = await conCarga(call('emitirTraslado', { origen: S.sede, destino: $('#trDest').value, observacion: $('#trObs').value, items: S.borrador.traslado }));
+      S.borrador.traslado = [];
+      await refrescarExistencias();
+      aviso(`Traslado ${r.numero} emitido: la mercancía está en TRÁNSITO.`, 'ok');
+      imprimirTraslado(r.id);
+      vTraslados($('#vista'), 'lista');
+    } catch (e) { fallo(e); }
+  };
+}
+/** La tienda que necesita la mercancía la pide; el almacén de la tienda que la tiene decide si la envía a TRÁNSITO. */
+function trPedir() {
+  const origenes = S.ini.sedes.filter(s => s.codigo !== S.sede);
+  S.borrador.pedido = S.borrador.pedido || [];
+  $('#trCont').innerHTML = `<div class="panel">
+    <p class="nota">Pides mercancía para <b>${esc(S.sede)}</b>. La solicitud no mueve existencias: el almacén de la otra tienda la revisa y, si la aprueba, la mercancía pasa a <b>TRÁNSITO</b> hasta que la recibas.</p>
+    <div class="fila-form" style="margin-top:10px"><label>Pedir a la tienda<select id="trOrig"><option value="">— Selecciona —</option>${origenes.map(s => `<option value="${esc(s.codigo)}">${esc(s.codigo)} · ${esc(s.nombre)}</option>`).join('')}</select></label>
+      <label>Para<input value="${esc(S.sede)}" readonly></label>
+      <label style="flex:2">Observación<input id="trPObs" placeholder="Ej: cliente esperando, pedido urgente"></label></div>
+    <label style="margin-top:10px">Agregar ítem ${pickerHtml('trPPick')}</label>
+    <div id="trPItems" style="margin-top:10px"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn" id="trPVaciar">Vaciar</button><button class="btn primario" id="trPedirOk">Enviar solicitud</button></div></div>`;
+  if (S.trOrig) $('#trOrig').value = S.trOrig;
+  // Quien no ve otras tiendas no conoce su existencia: se le muestra la de su propia tienda.
+  const almVer = () => (S.ses.verOtras && $('#trOrig').value) || S.sede;
+  const repintar = () => { $('#trPItems').innerHTML = tablaItems(S.borrador.pedido, almVer(), true, 'trPTabla'); enlazarItems(S.borrador.pedido, repintar, $('#trPItems')); };
+  $('#trOrig').onchange = () => { S.trOrig = $('#trOrig').value; repintar(); };
+  activarPicker('trPPick', id => { sumarItem(S.borrador.pedido, id, 1); repintar(); }, { almacen: almVer });
+  repintar();
+  $('#trPVaciar').onclick = () => { S.borrador.pedido = []; repintar(); };
+  $('#trPedirOk').onclick = async () => {
+    try {
+      const r = await conCarga(call('solicitarTraslado', { origen: $('#trOrig').value, destino: S.sede, observacion: $('#trPObs').value, items: S.borrador.pedido }));
+      S.borrador.pedido = [];
+      aviso(`Solicitud ${r.numero} enviada a ${$('#trOrig').value}. Te avisamos cuando la aprueben.`, 'ok');
+      vTraslados($('#vista'), 'solicitudes');
+    } catch (e) { fallo(e); }
+  };
+}
+
+/** El almacén de origen revisa la solicitud: puede enviar menos de lo pedido (explicando por qué) o rechazarla. */
+async function dialogoSolicitud(id, alTerminar) {
+  let t;
+  try { t = await conCarga(call('getTraslado', id)); } catch (e) { return fallo(e); }
+  const mias = s => S.ses.sedes[0] === '*' || S.ses.sedes.includes(s);
+  const aprueba = puede('traslado_emitir') && mias(t.origen) && (t.solicitadoPor !== S.ses.usuario || puede('*'));
+  abrirModal(`<h2>Solicitud ${esc(t.numero)}</h2><p class="sub"><b>${esc(t.destino)}</b> le pide a <b>${esc(t.origen)}</b> · ${esc(t.solicitadoPor)} el ${esc(t.fechaSolicitud || t.fecha)}${t.observacion ? ' · ' + esc(t.observacion) : ''}</p>
+    ${aprueba ? '<p class="nota">Indica cuánto envías de cada artículo. Al aprobar, sale de tu tienda y entra a TRÁNSITO hasta que la otra tienda lo reciba.</p>'
+      : `<p class="nota">${t.solicitadoPor === S.ses.usuario ? 'La aprueba el almacén de ' + esc(t.origen) + '. Puedes retirarla si ya no la necesitas.' : 'Solo el almacén de ' + esc(t.origen) + ' puede aprobarla.'}</p>`}
+    <div class="tabla-cont" style="margin-top:10px"><table><thead><tr><th>Código interno</th><th>Proveedor · código</th><th>Descripción</th><th class="num">Pedido</th><th class="num">Hay en ${esc(t.origen)}</th>${aprueba ? '<th class="num">Enviar</th>' : ''}</tr></thead><tbody>
+    ${t.items.map(i => filaItemTr(i, `<td class="num">${i.solicitada}</td><td class="num ${i.existenciaOrigen < i.solicitada ? 'error' : ''}">${i.existenciaOrigen}</td>
+      ${aprueba ? `<td class="num"><input class="cant" type="number" min="0" max="${i.solicitada}" value="${Math.max(0, Math.min(i.solicitada, i.existenciaOrigen))}" data-item="${i.itemId}"></td>` : ''}`)).join('')}
+    </tbody></table></div>
+    ${aprueba ? '<label style="margin-top:10px">Observación del envío<input id="slObs" placeholder="Obligatoria si envías menos de lo pedido"></label>' : ''}
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn" data-cerrar>Cerrar</button>
+      ${aprueba || t.solicitadoPor === S.ses.usuario ? `<button class="btn rojo" id="slNo">${aprueba ? 'Rechazar' : 'Retirar solicitud'}</button>` : ''}
+      ${aprueba ? '<button class="btn verde" id="slOk">Aprobar y enviar a TRÁNSITO</button>' : ''}</div>`, 960);
+  if ($('#slOk')) $('#slOk').onclick = async () => {
+    const env = $$('#modalCuerpo input[data-item]').map(i => ({ itemId: Number(i.dataset.item), cantidad: Number(i.value) }));
+    try {
+      const r = await conCarga(call('aprobarSolicitudTraslado', id, env, $('#slObs').value));
+      cerrarModal(); await refrescarExistencias(); aviso(`Solicitud ${r.numero} aprobada: la mercancía está en TRÁNSITO.`, 'ok'); imprimirTraslado(r.id); alTerminar();
+    } catch (e) { fallo(e); }
+  };
+  if ($('#slNo')) $('#slNo').onclick = async () => {
+    const m = await pedirTexto(aprueba ? 'Rechazar solicitud' : 'Retirar solicitud', 'Motivo', { boton: aprueba ? 'Rechazar' : 'Retirar', clase: 'rojo', minimo: 5 });
+    if (m === null) return;
+    try { const r = await conCarga(call('rechazarSolicitudTraslado', id, m)); cerrarModal(); aviso(`Solicitud ${r.numero} ${aprueba ? 'rechazada' : 'retirada'}.`, 'ok'); alTerminar(); } catch (e) { fallo(e); }
+  };
+}
+
+const DIF_TXT = { PENDIENTE: 'Diferencia por resolver', PERDIDA: 'Diferencia: pérdida', DEVOLVER: 'Diferencia: devuelta al origen' };
+async function trLista(estado) {
+  const filtroVisible = estado !== 'DIFERENCIA' && estado !== 'EN_TRANSITO' && estado !== 'SOLICITADO';
+  $('#trCont').innerHTML = (estado === 'SOLICITADO' ? '<p class="nota">Solicitudes pendientes: las que te hacen otras tiendas (apruébalas o recházalas) y las que hiciste tú (esperando respuesta).</p>' : '')
+    + (filtroVisible ? `<div class="panel fila-form"><label>Estado<select id="trEst"><option value="">Todos</option><option>SOLICITADO</option><option>EN_TRANSITO</option><option>RECIBIDO</option><option>RECIBIDO_CON_DIFERENCIA</option><option>ANULADO</option><option>RECHAZADO</option></select></label></div>` : '')
+    + (estado === 'DIFERENCIA' ? '<p class="nota">Lo que no llegó sigue en el almacén TRÁNSITO hasta que decidas: <b>pérdida</b> (sale del inventario) o <b>devolver al origen</b> (vuelve a la tienda que lo envió).</p>' : '')
+    + '<div id="trTab"></div>';
+  if ($('#trEst')) { $('#trEst').value = estado; $('#trEst').onchange = () => trLista($('#trEst').value); }
+  try {
+    const lista = await conCarga(call('listarTraslados', { estado }));
+    if (estado === 'DIFERENCIA') marcarBadge('traslados', lista.length);
+    const mias = s => S.ses.sedes[0] === '*' || S.ses.sedes.includes(s);
+    if (estado === 'SOLICITADO') marcarBadge('traslados', lista.filter(t => puede('traslado_emitir') && mias(t.origen) && t.solicitadoPor !== S.ses.usuario).length);
+    $('#trTab').innerHTML = !lista.length ? `<div class="panel vacio">${estado === 'SOLICITADO' ? 'No hay solicitudes pendientes.' : estado === 'EN_TRANSITO' ? 'No hay mercancía en tránsito.' : estado === 'DIFERENCIA' ? 'No hay diferencias por resolver.' : 'No hay traslados con ese filtro.'}</div>` : `<div class="tabla-cont"><table>
+      <thead><tr><th>Número</th><th>Fecha</th><th>Origen → Destino</th><th>Estado</th><th>Pedido / emitido por</th><th>Recibido por</th><th></th></tr></thead><tbody>
+      ${lista.map(t => `<tr><td class="mono"><b>${esc(t.numero)}</b></td><td>${esc(t.fecha)}</td><td>${esc(t.origen)} → <b>${esc(t.destino)}</b></td>
+        <td><span class="est ${t.estado}">${t.estado.replace(/_/g, ' ')}</span>${t.diferencia ? `<div class="det ${t.diferencia === 'PENDIENTE' ? 'error' : ''}">${DIF_TXT[t.diferencia] || esc(t.diferencia)}</div>` : ''}</td>
+        <td>${t.solicitadoPor ? `<div class="det">Pidió ${esc(t.solicitadoPor)}</div>` : ''}${esc(t.emitidoPor)}${t.motivoRechazo ? `<div class="det error">${esc(t.motivoRechazo)}</div>` : ''}</td><td>${esc(t.recibidoPor || '')} <div class="det">${esc(t.fechaRecibido || '')}</div></td>
+        <td style="white-space:nowrap">${t.estado === 'SOLICITADO' ? `<button class="btn chico ${puede('traslado_emitir') && mias(t.origen) && t.solicitadoPor !== S.ses.usuario ? 'primario' : ''}" data-sol="${t.id}">${puede('traslado_emitir') && mias(t.origen) && t.solicitadoPor !== S.ses.usuario ? 'Revisar y aprobar' : 'Ver'}</button>`
+          : `<button class="btn chico" data-ver="${t.id}">${ico('imprimir')} Reporte</button>`}
+          ${t.estado === 'EN_TRANSITO' && puede('traslado_recibir') && mias(t.destino) ? `<button class="btn chico verde" data-rec="${t.id}">Recibir</button>` : ''}
+          ${t.estado === 'EN_TRANSITO' && puede('traslado_anular') && mias(t.origen) ? `<button class="btn chico rojo" data-an="${t.id}">Anular</button>` : ''}
+          ${t.diferencia === 'PENDIENTE' && puede('ajuste_aprobar') ? `<button class="btn chico primario" data-dif="${t.id}">Resolver diferencia</button>` : ''}</td></tr>`).join('')}
+      </tbody></table></div>`;
+    const recargar = () => trLista(estado);
+    $$('[data-ver]').forEach(b => b.onclick = () => imprimirTraslado(b.dataset.ver));
+    $$('[data-sol]').forEach(b => b.onclick = () => dialogoSolicitud(b.dataset.sol, recargar));
+    $$('[data-rec]').forEach(b => b.onclick = () => dialogoRecibir(b.dataset.rec, recargar));
+    $$('[data-dif]').forEach(b => b.onclick = () => dialogoDiferencia(b.dataset.dif, recargar));
+    $$('[data-an]').forEach(b => b.onclick = async () => {
+      const m = await pedirTexto('Anular traslado', 'Motivo de la anulación', { sub: 'La mercancía sale de TRÁNSITO y vuelve a la tienda de origen.', boton: 'Anular traslado', clase: 'rojo', minimo: 5 });
+      if (m === null) return;
+      try { const r = await conCarga(call('anularTraslado', b.dataset.an, m)); await refrescarExistencias(); aviso(`Traslado ${r.numero} anulado.`, 'ok'); recargar(); } catch (e) { fallo(e); }
+    });
+  } catch (e) { fallo(e); }
+}
+const filaItemTr = (i, extra) => `<tr class="item-prov" style="--c:${esc(colorProv(i.proveedor))}"><td class="mono">${esc(i.codigoInterno)}</td><td>${provTag(i.proveedor)} <span class="mono">${esc(i.codigoProveedor)}</span></td><td>${esc(i.descripcion)}</td>${extra}</tr>`;
+async function dialogoRecibir(id, alTerminar) {
+  try {
+    const t = await conCarga(call('getTraslado', id));
+    abrirModal(`<h2>Recibir ${esc(t.numero)}</h2><p class="sub">${esc(t.origen)} → ${esc(t.destino)} · emitido por ${esc(t.emitidoPor)} el ${esc(t.fecha)}</p>
+      <p class="nota">Cuenta físicamente lo que llegó. Si una cantidad no coincide, corrígela y explica la diferencia: lo que falte queda en TRÁNSITO hasta que un supervisor lo resuelva.</p>
+      <div class="tabla-cont" style="margin-top:10px"><table><thead><tr><th>Código interno</th><th>Proveedor · código</th><th>Descripción</th><th class="num">Enviado</th><th class="num">Recibido</th></tr></thead><tbody>
+      ${t.items.filter(i => i.enviada > 0).map(i => filaItemTr(i, `<td class="num">${i.enviada}</td><td class="num"><input class="cant" type="number" min="0" max="${i.enviada}" value="${i.enviada}" data-item="${i.itemId}"></td>`)).join('')}
+      </tbody></table></div>
+      <label style="margin-top:10px">Observación de recepción<input id="rObs" placeholder="Obligatoria si hay diferencias"></label>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn" data-cerrar>Cancelar</button><button class="btn verde" id="rOk">Confirmar recepción</button></div>`, 900);
+    $('#rOk').onclick = async () => {
+      const rec = $$('#modalCuerpo input[data-item]').map(i => ({ itemId: Number(i.dataset.item), cantidad: Number(i.value) }));
+      try {
+        const r = await conCarga(call('recibirTraslado', id, rec, $('#rObs').value));
+        cerrarModal(); await refrescarExistencias();
+        aviso(`Traslado ${r.numero} recibido${r.diferencia ? ' con diferencias: lo faltante queda en TRÁNSITO' : ''}.`, r.diferencia ? '' : 'ok');
+        alTerminar();
+      } catch (e) { fallo(e); }
+    };
+  } catch (e) { fallo(e); }
+}
+async function dialogoDiferencia(id, alTerminar) {
+  try {
+    const t = await conCarga(call('getTraslado', id));
+    const faltan = t.items.filter(i => i.recibida !== null && i.recibida < i.enviada);
+    abrirModal(`<h2>Diferencia en ${esc(t.numero)}</h2><p class="sub">${esc(t.origen)} → ${esc(t.destino)} · recibido por ${esc(t.recibidoPor)} el ${esc(t.fechaRecibido)}</p>
+      ${t.obsRecepcion ? `<p class="nota">Recepción: ${esc(t.obsRecepcion)}</p>` : ''}
+      <div class="tabla-cont" style="margin-top:10px"><table><thead><tr><th>Código interno</th><th>Proveedor · código</th><th>Descripción</th><th class="num">Enviado</th><th class="num">Recibido</th><th class="num">En tránsito</th></tr></thead><tbody>
+      ${faltan.map(i => filaItemTr(i, `<td class="num">${i.enviada}</td><td class="num">${i.recibida}</td><td class="num"><b class="error">${i.enviada - i.recibida}</b></td>`)).join('')}</tbody></table></div>
+      <div class="segmento" id="dfDec" style="margin-top:12px"><button data-d="PERDIDA" class="activo">Dar por pérdida</button><button data-d="DEVOLVER">Devolver a ${esc(t.origen)}</button></div>
+      <label style="margin-top:10px">Comentario (obligatorio)<textarea id="dfCom" rows="2" placeholder="Qué se averiguó: se extravió en el camión, quedó en el depósito de origen…"></textarea></label>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn" data-cerrar>Cancelar</button><button class="btn primario" id="dfOk">Resolver</button></div>`, 900);
+    let dec = 'PERDIDA';
+    $$('#dfDec button').forEach(b => b.onclick = () => { dec = b.dataset.d; $$('#dfDec button').forEach(x => x.classList.toggle('activo', x === b)); });
+    $('#dfOk').onclick = async () => {
+      try {
+        const r = await conCarga(call('resolverDiferenciaTraslado', id, dec, $('#dfCom').value));
+        cerrarModal(); await refrescarExistencias();
+        aviso(`Diferencia de ${r.numero} resuelta: ${dec === 'PERDIDA' ? 'registrada como pérdida' : 'mercancía devuelta al origen'}.`, 'ok');
+        alTerminar();
+      } catch (e) { fallo(e); }
+    };
+  } catch (e) { fallo(e); }
+}
+async function imprimirTraslado(id) {
+  try {
+    const t = await conCarga(call('getTraslado', id));
+    const costos = t.total !== null;
+    const doc = (`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(t.numero)}</title><style>${ESTILO_DOC}</style></head><body>
+      <div class="cab"><div><h1>${esc(t.empresa)}</h1><div>Reporte de traslado entre tiendas</div></div><div style="text-align:right"><h1>${esc(t.numero)}</h1><span class="est">${esc(t.estado.replace(/_/g, ' '))}</span></div></div>
+      <div class="g"><div><b>Origen:</b> ${esc(t.origen)} · ${esc(t.origenNombre)} ${t.origenRazon ? '(' + esc(t.origenRazon) + ')' : ''}</div><div><b>Destino:</b> ${esc(t.destino)} · ${esc(t.destinoNombre)} ${t.destinoRazon ? '(' + esc(t.destinoRazon) + ')' : ''}</div>
+        <div><b>Emitido:</b> ${esc(t.fecha)} por ${esc(t.emitidoPor)}</div><div><b>Recibido:</b> ${t.recibidoPor ? esc(t.fechaRecibido) + ' por ' + esc(t.recibidoPor) : 'Pendiente (en tránsito)'}</div>
+        ${t.observacion ? `<div><b>Observación:</b> ${esc(t.observacion)}</div>` : ''}${t.obsRecepcion ? `<div><b>Recepción:</b> ${esc(t.obsRecepcion)}</div>` : ''}
+        ${t.diferencia ? `<div><b>Diferencia:</b> ${esc(DIF_TXT[t.diferencia] || t.diferencia)}${t.resueltoPor ? ' por ' + esc(t.resueltoPor) : ''}${t.obsResolucion ? ' — ' + esc(t.obsResolucion) : ''}</div>` : ''}</div>
+      <table><thead><tr><th class="solo-carta">#</th><th>Código interno</th><th class="solo-carta">Proveedor · código</th><th>Descripción</th><th class="n">Env.</th><th class="n">Rec.</th>${costos ? '<th class="n solo-carta">Costo 1 $</th><th class="n solo-carta">Total $</th>' : ''}</tr></thead><tbody>
+      ${t.items.map((i, n) => `<tr><td class="solo-carta">${n + 1}</td><td>${esc(i.codigoInterno)}</td><td class="solo-carta"><span class="pv" style="background:${esc(colorProv(i.proveedor))}"></span>${puede('ver_proveedor') ? esc(i.proveedor) : ''} ${esc(i.codigoProveedor)}</td><td>${esc(i.descripcion)}<br><small>${esc(i.aplicacion)}</small></td><td class="n">${i.enviada}</td><td class="n">${i.recibida === null ? '' : i.recibida}</td>${costos ? `<td class="n solo-carta">${usd(i.costo)}</td><td class="n solo-carta">${usd(i.costo * i.enviada)}</td>` : ''}</tr>`).join('')}
+      </tbody>${costos ? `<tfoot><tr><th colspan="7" class="n">Total a costo</th><th class="n">${usd(t.total)}</th></tr></tfoot>` : ''}</table>${costos ? `<p class="solo-ticket"><b>Total a costo: $ ${usd(t.total)}</b></p>` : ''}
+      <p>Total de unidades enviadas: <b>${t.items.reduce((a, i) => a + i.enviada, 0)}</b></p>
+      <div class="f"><div>Entrega (${esc(t.origen)})</div><div>Recibe (${esc(t.destino)})</div></div></body></html>`);
+    vistaImpresion('Reporte ' + t.numero, 'Vista previa del comprobante de traslado', doc, { ticket: true });
+  } catch (e) { fallo(e); }
+}
+
+/* ─────────── 6. Alertas de costo (subió o bajó) ─────────── */
+async function vAlertas(v, historial) {
+  v.innerHTML = `<div class="cabecera"><div><h2>Alertas de costo</h2><small>Cada vez que el Costo 1 de un ítem sube o baja (por una compra o una edición) queda una alerta para revisar los precios</small></div>
+    <div class="espacio"></div><div class="segmento" id="alSeg"><button data-h="" class="${historial ? '' : 'activo'}">Pendientes</button><button data-h="1" class="${historial ? 'activo' : ''}">Historial</button></div></div>
+    <div id="alCont"><div class="panel vacio">${ico('alerta')}Cargando…</div></div>`;
+  $$('#alSeg button').forEach(b => b.onclick = () => vAlertas(v, !!b.dataset.h));
+  let l;
+  try { l = await conCarga(call('listarAlertasCosto', { pendientes: !historial })); } catch (e) { return fallo(e); }
+  if (!historial) marcarBadge('alertas', l.length);
+  const suben = l.filter(a => a.variacion > 0).length;
+  $('#alCont').innerHTML = !l.length ? vacio(historial ? 'Todavía no hay cambios de costo.' : 'No hay alertas pendientes: todos los cambios de costo fueron revisados.', 'check') : `
+    ${historial ? '' : `<div class="kpis"><div class="kpi rojo"><div class="t">Subieron ${ico('sube')}</div><b>${suben}</b></div><div class="kpi verde"><div class="t">Bajaron ${ico('baja')}</div><b>${l.length - suben}</b></div>
+      <div class="kpi ambar"><div class="t">Precio bajo el sugerido ${ico('alerta')}</div><b>${l.filter(a => a.bajoSugerido).length}</b></div></div>`}
+    ${historial ? '' : `<div class="panel fila-form"><label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="alTodas"> Seleccionar todas</label><div class="espacio"></div>
+      ${puede('articulo_editar') ? '<button class="btn" id="alSug">Aplicar precios sugeridos</button>' : ''}<button class="btn primario" id="alRev">${ico('check')} Marcar como revisadas</button></div>`}
+    <div class="tabla-cont"><table><thead><tr>${historial ? '' : '<th></th>'}<th>Fecha</th><th>Artículo</th><th>Descripción</th><th class="num">Costo anterior</th><th class="num">Costo nuevo</th><th class="num">Variación</th><th class="num">Precio 1 / sugerido</th><th class="num">Precio 2 / sugerido</th><th>Documento</th>${historial ? '<th>Revisada por</th>' : ''}</tr></thead><tbody>
+    ${l.map(a => `<tr class="item-prov" style="--c:${esc(colorProv(a.proveedor))}">${historial ? '' : `<td><input type="checkbox" data-al="${a.id}" data-item="${a.itemId}"></td>`}<td style="white-space:nowrap">${esc(a.fecha)}</td>
+      <td class="clic" data-ci="${esc(a.codigoInterno)}"><span class="mono">${esc(a.codigoInterno)}</span><div>${provTag(a.proveedor)} <span class="mono det">${esc(a.codigoProveedor)}</span></div></td><td>${esc(a.descripcion)}</td>
+      <td class="num">$ ${usd(a.anterior, 4)}</td><td class="num"><b>$ ${usd(a.nuevo, 4)}</b></td><td class="num"><span class="var-costo ${a.variacion > 0 ? 'sube' : 'baja'}">${ico(a.variacion > 0 ? 'sube' : 'baja')} ${pct(a.variacion)}</span></td>
+      <td class="num"><b class="p1">$ ${usd(a.precio1)}</b><div class="det ${a.precio1 + 0.009 < a.sugerido1 ? 'error' : ''}">sug. $ ${usd(a.sugerido1)}</div></td>
+      <td class="num"><b class="p2">$ ${usd(a.precio2)}</b><div class="det ${a.precio2 + 0.009 < a.sugerido2 ? 'error' : ''}">sug. $ ${usd(a.sugerido2)}</div></td>
+      <td class="mono">${esc(a.documento)}<div class="det">${esc(a.usuario)}</div></td>${historial ? `<td>${a.revisada ? esc(a.revisadaPor) : '<span class="est PENDIENTE">Pendiente</span>'}</td>` : ''}</tr>`).join('')}</tbody></table></div>`;
+  $$('#alCont [data-ci]').forEach(td => td.onclick = () => fichaArticulo(td.dataset.ci));
+  if (historial) return;
+  const marcadas = () => $$('#alCont input[data-al]:checked');
+  $('#alTodas').onchange = () => $$('#alCont input[data-al]').forEach(i => i.checked = $('#alTodas').checked);
+  $('#alRev').onclick = async () => {
+    const ids = marcadas().map(i => Number(i.dataset.al));
+    if (!ids.length) return aviso('Selecciona al menos una alerta.', 'error');
+    try { const r = await conCarga(call('marcarAlertasRevisadas', ids)); aviso(`${r.revisadas} alertas marcadas como revisadas.`, 'ok'); vAlertas(v); } catch (e) { fallo(e); }
+  };
+  if ($('#alSug')) $('#alSug').onclick = async () => {
+    const items = [...new Set(marcadas().map(i => Number(i.dataset.item)))];
+    if (!items.length) return aviso('Selecciona al menos una alerta.', 'error');
+    try { const r = await conCarga(call('aplicarPreciosSugeridos', items)); aviso(`Precios actualizados en ${r.actualizados} ítems.`, 'ok'); await recargarCatalogo(); vAlertas(v); } catch (e) { fallo(e); }
+  };
+}
+
+/* ─────────── 7. Interempresa ─────────── */
+async function vInterempresa(v) {
+  v.innerHTML = `<div class="cabecera"><div><h2>Cuentas entre empresas</h2><small>Generadas por traslados recibidos, valoradas a Costo 1 (sin utilidad)</small></div></div><div id="ieCont"></div>`;
+  try {
+    const l = await conCarga(call('listarInterempresa'));
+    const saldo = {};
+    l.filter(r => r.estado === 'PENDIENTE').forEach(r => { const k = `${r.deudora} debe a ${r.acreedora}`; saldo[k] = (saldo[k] || 0) + r.monto; });
+    $('#ieCont').innerHTML = `<div class="kpis">${Object.keys(saldo).map(k => `<div class="kpi"><div class="t">${esc(k)}</div><b>$ ${usd(saldo[k])}</b></div>`).join('') || '<div class="kpi"><div class="t">Saldos</div><b>$ 0,00</b></div>'}</div>
+      ${!l.length ? '<div class="panel vacio">Sin movimientos todavía.</div>' : `<div class="tabla-cont"><table><thead><tr><th>Fecha</th><th>Documento</th><th>Deudora</th><th>Acreedora</th><th class="num">Monto $</th><th>Estado</th></tr></thead><tbody>
+      ${l.map(r => `<tr><td>${esc(r.fecha)}</td><td class="mono">${esc(r.documento)}</td><td>${esc(r.deudora)}</td><td>${esc(r.acreedora)}</td><td class="num">${usd(r.monto)}</td><td><span class="est ${r.estado === 'PENDIENTE' ? 'PENDIENTE' : ''}">${esc(r.estado)}</span></td></tr>`).join('')}</tbody></table></div>`}`;
+  } catch (e) { fallo(e); }
+}
+</script>

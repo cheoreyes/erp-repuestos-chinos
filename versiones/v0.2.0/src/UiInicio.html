@@ -1,0 +1,93 @@
+<script>
+/* ERP Repuestos Chinos — Inicio: indicadores del día y del mes, gráfico de ventas, pendientes. */
+'use strict';
+
+function variacion(actual, previo, texto) {
+  if (!previo) return `<div class="var">${texto} ($ ${usd(previo || 0)})</div>`;
+  const p = (actual - previo) / previo * 100;
+  return `<div class="var"><span class="${p >= 0 ? 'sube' : 'baja'}">${ico(p >= 0 ? 'sube' : 'baja')} ${Math.abs(p).toFixed(0)}%</span> ${texto} ($ ${usd(previo)})</div>`;
+}
+
+async function vInicio(v) {
+  const hora = new Date().getHours();
+  const saludo = hora < 12 ? 'Buenos días' : hora < 19 ? 'Buenas tardes' : 'Buenas noches';
+  const varias = S.ses.verOtras || S.ses.sedes[0] === '*' || S.ses.sedes.length > 1;
+  S.panelSede = S.panelSede === undefined ? S.sede : S.panelSede;
+  v.innerHTML = `<div class="cabecera saludo"><div><h2>${saludo}, ${esc(String(S.ses.nombre).split(' ')[0])}</h2>
+      <small>Así va ${S.panelSede ? 'la tienda ' + esc(S.panelSede) : 'el negocio en todas tus tiendas'} hoy, ${new Date().toLocaleDateString('es-VE', { weekday: 'long', day: 'numeric', month: 'long' })}.</small></div>
+      <div class="espacio"></div>
+      ${varias ? `<div class="segmento" id="inSede"><button data-s="${esc(S.sede)}" class="${S.panelSede ? 'activo' : ''}">${esc(S.sede)}</button><button data-s="" class="${S.panelSede ? '' : 'activo'}">Todas</button></div>` : ''}
+      ${puede('venta_crear') ? `<button class="btn primario" id="inVender">${ico('carrito')} Nueva venta</button>` : ''}</div>
+    <div id="inCont"><div class="panel vacio">${ico('grafico')}Cargando indicadores…</div></div>`;
+  if ($('#inVender')) $('#inVender').onclick = () => ir('vender');
+  $$('#inSede button').forEach(b => b.onclick = () => { S.panelSede = b.dataset.s; vInicio(v); });
+  let p;
+  try { p = await call('getPanel', S.panelSede); } catch (e) { $('#inCont').innerHTML = vacio(esc(e.message), 'alerta'); return; }
+  if (S.vista !== 'inicio') return;
+  const ve = p.ventas, kpis = [];
+  if (p.dinero) {
+    kpis.push(`<div class="kpi"><div class="t">Ventas de hoy ${ico('dolar')}</div><b>$ ${usd(ve.hoy)}</b>${variacion(ve.hoy, ve.ayer, 'vs. ayer')}</div>`);
+    kpis.push(`<div class="kpi azul"><div class="t">Ticket promedio ${ico('ticket')}</div><b>$ ${usd(ve.ticket)}</b><div class="var">${ve.hoyN} notas hoy · mes $ ${usd(ve.ticketMes)}</div></div>`);
+    kpis.push(`<div class="kpi"><div class="t">Ventas del mes ${ico('grafico')}</div><b>$ ${usd(ve.mes)}</b>${variacion(ve.mes, ve.mesAnt, 'vs. mes anterior')}</div>`);
+    if (ve.utilidadMes !== undefined) kpis.push(`<div class="kpi verde"><div class="t">Utilidad bruta del mes ${ico('sube')}</div><b>$ ${usd(ve.utilidadMes)}</b><div class="var">Margen ${String(ve.margenMes).replace('.', ',')}% sobre ventas</div></div>`);
+  } else {
+    kpis.push(`<div class="kpi"><div class="t">Notas de hoy ${ico('nota')}</div><b>${ve.hoyN}</b><div class="var">Ayer: ${ve.ayerN}</div></div>`);
+    kpis.push(`<div class="kpi azul"><div class="t">Notas del mes ${ico('grafico')}</div><b>${ve.mesN}</b><div class="var">Tienda ${esc(p.sede)}</div></div>`);
+  }
+  if (p.cxc) kpis.push(`<div class="kpi ${p.cxc.vencido > 0 ? 'rojo' : 'ambar'} clic" data-ir="clientes"><div class="t">Por cobrar ${ico('clientes')}</div><b>$ ${usd(p.cxc.saldo)}</b><div class="var">${p.cxc.clientes} clientes · <span class="${p.cxc.vencido > 0 ? 'baja' : ''}">vencido $ ${usd(p.cxc.vencido)}</span></div></div>`);
+  if (p.compras) kpis.push(`<div class="kpi ${p.compras.vencido > 0 ? 'rojo' : 'ambar'} clic" data-ir="cxp"><div class="t">Por pagar a proveedores ${ico('cartera')}</div><b>$ ${usd(p.compras.saldo)}</b><div class="var">Vence en 7 días: $ ${usd(p.compras.porVencer)}${p.compras.vencido ? ` · <span class="baja">vencido $ ${usd(p.compras.vencido)}</span>` : ''}</div></div>`);
+  if (p.compras) kpis.push(`<div class="kpi azul clic" data-ir="compras"><div class="t">Compras del mes ${ico('bolsa')}</div><b>$ ${usd(p.compras.mes)}</b><div class="var">${p.compras.mesN} compras registradas</div></div>`);
+  if (p.inventario) kpis.push(`<div class="kpi clic" data-ir="buscar"><div class="t">Valor del inventario ${ico('caja')}</div><b>$ ${usd(p.inventario.valor)}</b><div class="var">${p.inventario.unidades.toLocaleString('es-VE')} unidades a costo${p.inventario.negativos ? ` · <span class="baja">${p.inventario.negativos} saldos negativos</span>` : ''}</div></div>`);
+
+  const pend = [];
+  if (p.pendientes.ajustes) pend.push(`<div><span class="pos-n" style="background:var(--ambar-suave);color:var(--ambar)">${p.pendientes.ajustes}</span><div style="flex:1"><b>Ajustes por autorizar</b><div class="det">Esperan la aprobación de un supervisor</div></div><button class="btn chico" data-ir="ajustes">Revisar</button></div>`);
+  if (p.pendientes.traslados) pend.push(`<div><span class="pos-n" style="background:var(--azul-suave);color:var(--azul)">${p.pendientes.traslados}</span><div style="flex:1"><b>Traslados por recibir</b><div class="det">Mercancía en camino a la tienda</div></div><button class="btn chico" data-ir="traslados">Recibir</button></div>`);
+  if (p.cxc && p.cxc.vencido > 0) pend.push(`<div><span class="pos-n" style="background:var(--rojo-suave);color:var(--rojo)">${ico('alerta')}</span><div style="flex:1"><b>Cobranza vencida</b><div class="det">$ ${usd(p.cxc.vencido)} en notas a crédito vencidas</div></div><button class="btn chico" data-ir="clientes">Cobrar</button></div>`);
+  if (p.compras && p.compras.porVencer > 0) pend.push(`<div><span class="pos-n" style="background:var(--ambar-suave);color:var(--ambar)">${ico('calendario')}</span><div style="flex:1"><b>Pagos a proveedores esta semana</b><div class="det">$ ${usd(p.compras.porVencer)} por vencer</div></div><button class="btn chico" data-ir="cxp">Ver</button></div>`);
+
+  $('#inCont').innerHTML = `<div class="kpis">${kpis.join('')}</div>
+    <div class="inicio">
+      <div class="panel"><div class="cabecera" style="margin-bottom:8px"><div><h3>Ventas de los últimos 14 días</h3><small>${p.dinero ? 'Total facturado por día en $' : 'Disponible con el permiso de indicadores'}</small></div></div>
+        ${p.dinero ? `<div class="grafico" id="inGraf"></div>` : vacio('Sin permiso para ver montos.', 'grafico')}</div>
+      <div class="panel"><h3>Pendientes</h3><div class="lista-simple">${pend.join('') || `<div><span class="pos-n" style="background:var(--verde-suave);color:var(--verde)">${ico('check')}</span><div><b>Todo al día</b><div class="det">No hay ajustes, traslados ni pagos pendientes.</div></div></div>`}</div></div>
+      <div class="panel"><h3>Más vendidos del mes</h3><div class="lista-simple">${p.top.map((t, n) => `<div><span class="pos-n">${n + 1}</span><div style="flex:1;min-width:0"><b>${esc(t.articulo)}</b><div class="det mono">${esc(t.codigo)}</div></div><div class="num"><b>${t.cantidad}</b> und${t.total !== null ? `<div class="det">$ ${usd(t.total)}</div>` : ''}</div></div>`).join('') || '<div class="det">Aún no hay ventas este mes.</div>'}</div></div>
+      ${p.cobrosHoy ? `<div class="panel"><h3>Cobrado hoy por método</h3><div class="lista-simple">${p.cobrosHoy.map(m => `<div><div style="flex:1"><b>${esc(m.metodo)}</b><div class="det">${m.moneda === 'BS' ? bs(m.monto) : '$ ' + usd(m.monto)}</div></div><b class="num">$ ${usd(m.usd)}</b></div>`).join('') || '<div class="det">Sin cobros registrados hoy.</div>'}</div></div>` : ''}
+    </div>`;
+  $$('#inCont [data-ir]').forEach(b => b.onclick = () => ir(b.dataset.ir));
+  if (p.dinero) graficoBarras($('#inGraf'), ve.serie.map(x => ({ et: x.dia, v: x.total })));
+}
+
+/** Barras verticales de una sola serie con eje recesivo y tooltip por barra. */
+function graficoBarras(caja, datos) {
+  const W = Math.max(320, caja.clientWidth || 600), H = 230, m = { t: 12, r: 8, b: 26, l: 52 };
+  const max = Math.max(1, ...datos.map(d => d.v));
+  const paso = Math.pow(10, Math.floor(Math.log10(max)));
+  const tope = Math.ceil(max / paso) * paso;
+  const ix = (W - m.l - m.r) / datos.length, ancho = Math.max(4, ix - 6);
+  const y = v => m.t + (H - m.t - m.b) * (1 - v / tope);
+  const marcas = [0, tope / 2, tope];
+  const fmt = n => n >= 1000 ? (n / 1000).toLocaleString('es-VE', { maximumFractionDigits: 1 }) + 'k' : n.toLocaleString('es-VE');
+  caja.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${H}px">
+    ${marcas.map(t => `<line class="rej" x1="${m.l}" x2="${W - m.r}" y1="${y(t)}" y2="${y(t)}"/><text class="eje" x="${m.l - 8}" y="${y(t) + 4}" text-anchor="end">$ ${fmt(t)}</text>`).join('')}
+    ${datos.map((d, i) => {
+      const x = m.l + i * ix + (ix - ancho) / 2, h = Math.max(0, H - m.b - y(d.v)), r = Math.min(4, h / 2);
+      const path = h > 0 ? `M${x},${H - m.b} v${-(h - r)} q0,${-r} ${r},${-r} h${ancho - 2 * r} q${r},0 ${r},${r} v${h - r} z` : '';
+      return `<g data-i="${i}"><rect x="${m.l + i * ix}" y="${m.t}" width="${ix}" height="${H - m.t - m.b}" fill="transparent"/>${path ? `<path class="barra-d" d="${path}"/>` : ''}
+        ${i % 2 === datos.length % 2 ? '' : `<text class="eje" x="${x + ancho / 2}" y="${H - 8}" text-anchor="middle">${esc(d.et)}</text>`}</g>`;
+    }).join('')}
+  </svg><div class="tooltip oculto"></div>`;
+  const tip = $('.tooltip', caja);
+  $$('g[data-i]', caja).forEach(g => {
+    g.onmouseenter = () => {
+      const d = datos[g.dataset.i], b = $('.barra-d', g);
+      $$('.barra-d', caja).forEach(x => x.classList.toggle('activa', x === b));
+      tip.innerHTML = `${esc(d.et)}<b>$ ${usd(d.v)}</b>`;
+      const r = g.getBoundingClientRect(), c = caja.getBoundingClientRect();
+      tip.style.left = (r.left - c.left + r.width / 2) + 'px';
+      tip.style.top = Math.max(16, (b ? b.getBoundingClientRect().top : r.bottom - 20) - c.top) + 'px';
+      tip.classList.remove('oculto');
+    };
+    g.onmouseleave = () => { tip.classList.add('oculto'); $$('.barra-d', caja).forEach(x => x.classList.remove('activa')); };
+  });
+}
+</script>

@@ -1,0 +1,389 @@
+<script>
+/* ERP Repuestos Chinos v3.3 — Apertura y cierre de mes, finanzas (estado financiero, proyecciones, diferencial) y reportes operativos. */
+
+const ESTADO_TR = { SOLICITADO: 'Solicitado', EN_TRANSITO: 'En tránsito', RECIBIDO: 'Recibido', RECIBIDO_CON_DIFERENCIA: 'Con diferencia', RECHAZADO: 'Rechazado', ANULADO: 'Anulado' };
+const pctTxt = n => n === null || n === undefined ? '—' : usd(n, 1) + ' %';
+const signo = n => `<span class="${n < 0 ? 'rojo' : n > 0 ? 'verde-t' : ''}">$ ${usd(n)}</span>`;
+const barraH = (v, max, color) => `<div style="height:8px;border-radius:4px;background:${color || 'var(--primario)'};width:${Math.max(0, Math.min(100, max ? v / max * 100 : 0))}%"></div>`;
+
+/* ───────────── Gráfico de líneas (SVG). series: [{nombre, color, puntos: [{x, y}]}]; x es texto (etiqueta). ───────────── */
+function graficoLineas(series, opciones) {
+  opciones = opciones || {};
+  const W = 720, H = opciones.alto || 220, iz = 56, de = 90, ar = 14, ab = 28;
+  const xs = [...new Set(series.flatMap(s => s.puntos.map(p => p.x)))];
+  const ys = series.flatMap(s => s.puntos.map(p => p.y)).filter(y => y !== null && isFinite(y));
+  if (xs.length < 2 || !ys.length) return '<div class="det">No hay suficientes datos para el gráfico.</div>';
+  let min = Math.min(...ys), max = Math.max(...ys);
+  if (opciones.desdeCero) min = Math.min(0, min);
+  if (max === min) { max += 1; min -= 1; }
+  const pad = (max - min) * 0.08; max += pad; if (!opciones.desdeCero) min -= pad;
+  const X = i => iz + i * (W - iz - de) / (xs.length - 1), Y = y => ar + (max - y) / (max - min) * (H - ar - ab);
+  const marcas = 4, fmt = opciones.formato || (n => usd(n, n >= 100 ? 0 : 2));
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opciones.titulo || 'Gráfico')}" style="width:100%;height:auto;display:block">`;
+  for (let k = 0; k <= marcas; k++) {
+    const v = min + (max - min) * k / marcas, y = Y(v);
+    svg += `<line x1="${iz}" x2="${W - de}" y1="${y}" y2="${y}" stroke="var(--borde,#e3e8ef)" stroke-width="1"/><text x="${iz - 6}" y="${y + 4}" text-anchor="end" font-size="11" fill="var(--suave,#667085)">${esc(fmt(v))}</text>`;
+  }
+  const paso = Math.max(1, Math.ceil(xs.length / 8));
+  xs.forEach((x, i) => { if (i % paso === 0 || i === xs.length - 1) svg += `<text x="${X(i)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="var(--suave,#667085)">${esc(String(x).slice(opciones.cortarX || 0))}</text>`; });
+  series.forEach(s => {
+    const pts = s.puntos.filter(p => p.y !== null && isFinite(p.y)).map(p => [X(xs.indexOf(p.x)), Y(p.y), p]);
+    if (!pts.length) return;
+    svg += `<polyline fill="none" stroke="${s.color}" stroke-width="2" ${s.punteada ? 'stroke-dasharray="5 4"' : ''} stroke-linejoin="round" points="${pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ')}"/>`;
+    pts.forEach(p => { svg += `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="${pts.length > 40 ? 2 : 4}" fill="${s.color}" stroke="var(--panel,#fff)" stroke-width="2"><title>${esc(s.nombre)} · ${esc(p[2].x)}: ${esc(fmt(p[2].y))}</title></circle>`; });
+    const u = pts[pts.length - 1];
+    svg += `<text x="${u[0] + 8}" y="${u[1] + 4}" font-size="12" fill="var(--texto,#18212f)">${esc(s.nombre)}</text>`;
+  });
+  svg += '</svg>';
+  const leyenda = series.length > 1 ? `<div style="display:flex;gap:16px;flex-wrap:wrap;font-size:12px;margin-top:4px">${series.map(s => `<span><span style="display:inline-block;width:14px;height:3px;background:${s.color};vertical-align:middle;margin-right:6px;${s.punteada ? 'opacity:.7' : ''}"></span>${esc(s.nombre)}</span>`).join('')}</div>` : '';
+  return svg + leyenda;
+}
+
+/* ───────────── Reportes operativos (pestañas de Reportes) ───────────── */
+
+function repInventario(r) {
+  const t = r.totales, c = r.verCostos;
+  const maxS = Math.max(...r.sedes.map(s => c ? s.costo : s.unidades), 1);
+  const html = `<div class="kpis" style="margin-bottom:12px">
+      <div class="kpi mini"><div class="t">Unidades en existencia</div><b>${usd(t.unidades, 0)}</b><div class="var">${usd(t.items, 0)} posiciones (ítem por tienda)</div></div>
+      ${c ? `<div class="kpi mini"><div class="t">Valor al Costo 1</div><b>$ ${usd(t.costo)}</b><div class="var">a Precio 1: $ ${usd(t.precio)}</div></div><div class="kpi mini verde"><div class="t">Margen potencial</div><b>${usd(t.margen, 1)} %</b></div>` : `<div class="kpi mini"><div class="t">Valor a Precio 1</div><b>$ ${usd(t.precio)}</b></div>`}
+      <div class="kpi mini ambar"><div class="t">Sin venta en 90 días</div><b>${usd(r.totalSinVenta, 0)}</b><div class="var">posiciones quietas</div></div></div>
+    <div class="grid2"><div class="panel"><h3>Por tienda</h3><table><thead><tr><th>Tienda</th><th class="num">Unidades</th>${c ? '<th class="num">Costo</th><th></th><th class="num">Quieto (costo)</th>' : '<th class="num">Precio 1</th><th class="num">Quietas (und)</th>'}</tr></thead><tbody>
+      ${r.sedes.map(s => `<tr><td>${s.sede === 'TRANSITO' ? 'En tránsito' : esc(s.sede)}</td><td class="num">${usd(s.unidades, 0)}</td>${c ? `<td class="num">$ ${usd(s.costo)}</td><td style="width:90px">${barraH(s.costo, maxS)}</td><td class="num">$ ${usd(s.costoSinVenta || 0)}</td>` : `<td class="num">$ ${usd(s.precio)}</td><td class="num">${usd(s.sinVenta || 0, 0)}</td>`}</tr>`).join('')}</tbody></table></div>
+    <div class="panel tabla-cont" style="max-height:420px"><h3>Por proveedor</h3><table><thead><tr><th>Proveedor</th><th class="num">Unidades</th>${c ? '<th class="num">Costo</th><th class="num">Margen</th>' : '<th class="num">Precio 1</th>'}</tr></thead><tbody>
+      ${r.proveedores.map(p => `<tr><td>${provTag(p.proveedor)}</td><td class="num">${usd(p.unidades, 0)}</td>${c ? `<td class="num">$ ${usd(p.costo)}</td><td class="num">${usd(p.margen, 1)} %</td>` : `<td class="num">$ ${usd(p.precio)}</td>`}</tr>`).join('')}</tbody></table></div></div>
+    <div class="panel tabla-cont"><h3>Artículos sin venta en los últimos 90 días ${r.totalSinVenta > r.sinVenta.length ? `<span class="det">(los ${r.sinVenta.length} de más valor de ${r.totalSinVenta})</span>` : ''}</h3><table><thead><tr><th>Tienda</th><th>Artículo</th><th class="num">Unidades</th>${c ? '<th class="num">Costo</th>' : ''}<th>Última venta</th></tr></thead><tbody>
+      ${r.sinVenta.map(q => `<tr><td>${esc(q.sede)}</td><td><span class="mono">${esc(q.codigoInterno)}</span> ${provTag(q.proveedor)} <span class="mono">${esc(q.codigoProveedor)}</span><div class="det">${esc(q.descripcion)}</div></td><td class="num">${q.unidades}</td>${c ? `<td class="num">$ ${usd(q.costo)}</td>` : ''}<td>${q.ultimaVenta ? esc(q.ultimaVenta) : '<span class="det">nunca</span>'}</td></tr>`).join('') || `<tr><td colspan="5" class="det">Todo lo que hay en existencia se vendió en los últimos 90 días.</td></tr>`}</tbody></table></div>`;
+  const csv = [['Tienda', 'Codigo interno', 'Proveedor', 'Codigo proveedor', 'Descripcion', 'Unidades'].concat(c ? ['Costo'] : [], ['Ultima venta'])]
+    .concat(r.sinVenta.map(q => [q.sede, q.codigoInterno, q.proveedor, q.codigoProveedor, q.descripcion, q.unidades].concat(c ? [numCsv(q.costo)] : [], [q.ultimaVenta])));
+  return { html, csv };
+}
+
+function repTraslados(r) {
+  const c = r.totales.costo !== undefined;
+  const html = `<div class="kpis" style="margin-bottom:12px"><div class="kpi mini"><div class="t">Traslados emitidos</div><b>${r.totales.traslados}</b><div class="var">${usd(r.totales.unidades, 0)} unidades enviadas</div></div>
+      ${c ? `<div class="kpi mini"><div class="t">Valor trasladado</div><b>$ ${usd(r.totales.costo)}</b></div>` : ''}
+      <div class="kpi mini azul"><div class="t">En tránsito hoy</div><b>${r.enTransito.length}</b><div class="var">${usd(r.enTransito.reduce((a, x) => a + x.enviadas, 0), 0)} unidades</div></div>
+      <div class="kpi mini"><div class="t">Por estado</div><div class="var">${Object.keys(r.estados).map(k => `${ESTADO_TR[k] || k}: ${r.estados[k]}`).join(' · ') || '—'}</div></div></div>
+    <div class="panel"><h3>Por ruta</h3><table><thead><tr><th>Origen → destino</th><th class="num">Traslados</th><th class="num">Unidades</th>${c ? '<th class="num">Valor</th><th class="num">Faltantes</th>' : ''}<th class="num">Días promedio</th></tr></thead><tbody>
+      ${r.rutas.map(x => `<tr><td>${esc(x.origen)} → ${esc(x.destino)}</td><td class="num">${x.traslados}</td><td class="num">${usd(x.unidades, 0)}</td>${c ? `<td class="num">$ ${usd(x.costo)}</td><td class="num ${x.faltante ? 'rojo' : ''}">${x.faltante ? '$ ' + usd(x.faltante) : '—'}</td>` : ''}<td class="num">${x.diasPromedio === null ? '—' : usd(x.diasPromedio, 1)}</td></tr>`).join('') || '<tr><td colspan="6" class="det">Sin traslados en esas fechas.</td></tr>'}</tbody></table></div>
+    ${r.enTransito.length ? `<div class="panel"><h3>En tránsito ahora</h3><table><thead><tr><th>Traslado</th><th>Emitido</th><th>Ruta</th><th class="num">Unidades</th>${c ? '<th class="num">Valor</th>' : ''}</tr></thead><tbody>${r.enTransito.map(x => `<tr><td class="mono">${esc(x.numero)}</td><td>${esc(x.fecha)}</td><td>${esc(x.origen)} → ${esc(x.destino)}</td><td class="num">${x.enviadas}</td>${c ? `<td class="num">$ ${usd(x.costo)}</td>` : ''}</tr>`).join('')}</tbody></table></div>` : ''}
+    <div class="panel tabla-cont"><h3>Traslados del período</h3><table><thead><tr><th>Traslado</th><th>Fecha</th><th>Ruta</th><th>Estado</th><th class="num">Enviadas</th><th class="num">Recibidas</th>${c ? '<th class="num">Valor</th>' : ''}</tr></thead><tbody>
+      ${r.traslados.map(x => `<tr><td class="mono">${esc(x.numero)}</td><td>${esc(x.fecha)}</td><td>${esc(x.origen)} → ${esc(x.destino)}</td><td><span class="est ${esc(x.estado)}">${ESTADO_TR[x.estado] || esc(x.estado)}</span></td><td class="num">${x.enviadas}</td><td class="num">${x.recibidas}</td>${c ? `<td class="num">$ ${usd(x.costo)}</td>` : ''}</tr>`).join('') || '<tr><td colspan="7" class="det">Sin traslados.</td></tr>'}</tbody></table></div>`;
+  const csv = [['Traslado', 'Fecha', 'Origen', 'Destino', 'Estado', 'Enviadas', 'Recibidas'].concat(c ? ['Valor', 'Faltante'] : [])]
+    .concat(r.traslados.map(x => [x.numero, x.fecha, x.origen, x.destino, ESTADO_TR[x.estado] || x.estado, x.enviadas, x.recibidas].concat(c ? [numCsv(x.costo), numCsv(x.faltante)] : [])));
+  return { html, csv };
+}
+
+function repEntreTiendas(r) {
+  const html = `<div class="kpis" style="margin-bottom:12px"><div class="kpi mini ambar"><div class="t">Pendiente entre tiendas</div><b>$ ${usd(r.total)}</b><div class="var">a hoy</div></div>
+      ${r.saldos.map(s => `<div class="kpi mini ${s.neto < 0 ? 'rojo' : ''}"><div class="t">${esc(s.sede)}</div><b>$ ${usd(s.neto)}</b><div class="var">le deben $ ${usd(s.leDeben)} · debe $ ${usd(s.debe)}</div></div>`).join('')}</div>
+    <div class="panel tabla-cont"><h3>Quién le debe a quién (pendiente a hoy)</h3><table><thead><tr><th>Debe ↓ / A favor de →</th>${r.sedes.map(s => `<th class="num">${esc(s)}</th>`).join('')}<th class="num">Total que debe</th></tr></thead><tbody>
+      ${r.matriz.map(m => `<tr><td><b>${esc(m.deudora)}</b></td>${m.celdas.map(c => `<td class="num">${c ? '$ ' + usd(c) : '—'}</td>`).join('')}<td class="num"><b>$ ${usd(m.total)}</b></td></tr>`).join('') || '<tr><td class="det">No hay cuentas entre tiendas.</td></tr>'}</tbody></table>
+      <div class="det" style="margin-top:6px">Las cuentas entre tiendas nacen de los traslados recibidos. Se liquidan en el módulo de traslados (cuentas entre empresas).</div></div>
+    <div class="panel tabla-cont"><h3>Generado en el período</h3><table><thead><tr><th>Fecha</th><th>Documento</th><th>Debe</th><th>A favor de</th><th class="num">Monto</th><th>Estado</th></tr></thead><tbody>
+      ${r.documentos.map(d => `<tr><td>${esc(d.fecha)}</td><td class="mono">${esc(d.documento)}</td><td>${esc(d.deudora)}</td><td>${esc(d.acreedora)}</td><td class="num">$ ${usd(d.monto)}</td><td><span class="est ${esc(d.estado)}">${esc(d.estado)}</span></td></tr>`).join('') || '<tr><td colspan="6" class="det">Nada en esas fechas.</td></tr>'}</tbody></table></div>`;
+  const csv = [['Deudora'].concat(r.sedes, ['Total'])].concat(r.matriz.map(m => [m.deudora].concat(m.celdas.map(numCsv), [numCsv(m.total)])));
+  return { html, csv };
+}
+
+function repProveedores(r) {
+  const t = r.totales, c = r.verCostos, x = r.verCxp;
+  const html = `<div class="kpis" style="margin-bottom:12px"><div class="kpi mini"><div class="t">Compras</div><b>$ ${usd(t.compras)}</b></div>
+      ${x ? `<div class="kpi mini"><div class="t">Pagos</div><b>$ ${usd(t.pagos)}</b></div><div class="kpi mini ambar"><div class="t">Saldo por pagar hoy</div><b>$ ${usd(t.saldo)}</b></div>` : ''}
+      <div class="kpi mini"><div class="t">Venta de sus artículos (sin IVA)</div><b>$ ${usd(t.venta)}</b><div class="var">${usd(t.unidades, 0)} unidades</div></div>
+      ${c ? `<div class="kpi mini verde"><div class="t">Utilidad</div><b>$ ${usd(t.utilidad)}</b><div class="var">${usd(t.margen, 1)} % de margen</div></div>` : ''}</div>
+    <div class="panel tabla-cont"><table><thead><tr><th>Proveedor</th><th class="num">Compras</th>${x ? '<th class="num">Pagos</th><th class="num">Saldo hoy</th>' : ''}<th class="num">Und vendidas</th><th class="num">Venta</th>${c ? '<th class="num">Utilidad</th><th class="num">Margen</th><th class="num">Inventario</th><th class="num">Rotación</th>' : ''}<th class="num">Garantías</th><th class="num">Pedidos sin existencia</th></tr></thead><tbody>
+      ${r.filas.map(p => `<tr><td>${provTag(p.proveedor)}</td><td class="num">${p.compras ? '$ ' + usd(p.compras) : '—'}</td>${x ? `<td class="num">${p.pagos ? '$ ' + usd(p.pagos) : '—'}</td><td class="num ${p.saldo > 0 ? '' : 'det'}">$ ${usd(p.saldo)}</td>` : ''}<td class="num">${p.unidades}</td><td class="num">$ ${usd(p.venta)}</td>
+        ${c ? `<td class="num ${p.utilidad < 0 ? 'rojo' : ''}">$ ${usd(p.utilidad)}</td><td class="num">${usd(p.margen, 1)} %</td><td class="num">$ ${usd(p.inventario)}</td><td class="num">${p.rotacion === null ? '—' : usd(p.rotacion, 2)}</td>` : ''}<td class="num">${p.garantias || '—'}</td><td class="num">${p.solicitados || '—'}</td></tr>`).join('') || '<tr><td colspan="12" class="det">Sin movimientos.</td></tr>'}</tbody></table>
+      ${c ? '<div class="det" style="margin-top:6px">Rotación: costo de lo vendido en el período ÷ inventario al costo de hoy. Pedidos sin existencia: veces que un cliente pidió un artículo del proveedor que estaba agotado.</div>' : ''}</div>`;
+  const csv = [['Proveedor', 'Compras'].concat(x ? ['Pagos', 'Saldo'] : [], ['Unidades', 'Venta'], c ? ['Utilidad', 'Margen %', 'Inventario', 'Rotacion'] : [], ['Garantias', 'Pedidos sin existencia'])]
+    .concat(r.filas.map(p => [p.proveedor, numCsv(p.compras)].concat(x ? [numCsv(p.pagos), numCsv(p.saldo)] : [], [p.unidades, numCsv(p.venta)], c ? [numCsv(p.utilidad), numCsv(p.margen), numCsv(p.inventario), p.rotacion === null ? '' : numCsv(p.rotacion)] : [], [p.garantias, p.solicitados])));
+  return { html, csv };
+}
+
+/** v3.7 Entrega 9: efectividad de los pedidos por proveedor y por mes (pedidos recibidos o cerrados, por fecha del pedido). */
+function repEfectividadPedidos(r) {
+  const t = r.total, pct = v => `${usd(v, 1)} %`;
+  const tono = v => v >= 90 ? '' : v >= 70 ? 'ambar' : 'rojo';
+  const fila = (nom, x) => `<tr><td>${nom}</td><td class="num">${x.pedidos}</td><td class="num">${x.pedidas}</td><td class="num">${x.despachadas}</td><td class="num ${x.negadas ? 'rojo' : ''}">${x.negadas || ''}</td>
+    <td class="num ${tono(x.pctUnidades)}"><b>${pct(x.pctUnidades)}</b></td><td class="num">${x.completos} / ${x.articulos}</td><td class="num ${tono(x.pctCompletos)}"><b>${pct(x.pctCompletos)}</b></td>
+    <td class="num">${x.extraArticulos ? `${x.extraArticulos} art. · ${x.extraUnidades} und` : '—'}</td></tr>`;
+  const cab = p => `<thead><tr><th>${p}</th><th class="num">Pedidos</th><th class="num">Und pedidas</th><th class="num">Despachadas</th><th class="num">No llegaron</th><th class="num">% unidades</th><th class="num">Art. completos</th><th class="num">% completos</th><th class="num">Sin pedirse</th></tr></thead>`;
+  const mes = k => { const [a, m] = k.split('-'); return ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'][Number(m) - 1] + ' ' + a; };
+  const html = !r.pedidos.length ? vacio('No hay pedidos recibidos o cerrados en el período.', 'bolsa') : `<div class="kpis" style="margin-bottom:12px">
+      <div class="kpi mini"><div class="t">Pedidos recibidos o cerrados</div><b>${t.pedidos}</b></div>
+      <div class="kpi mini ${tono(t.pctUnidades) || 'verde'}"><div class="t">Unidades despachadas</div><b>${pct(t.pctUnidades)}</b><div class="var">${t.despachadas} de ${t.pedidas}</div></div>
+      <div class="kpi mini ${tono(t.pctCompletos) || 'verde'}"><div class="t">Artículos completos</div><b>${pct(t.pctCompletos)}</b><div class="var">${t.completos} de ${t.articulos}</div></div>
+      <div class="kpi mini ${t.extraArticulos ? 'ambar' : ''}"><div class="t">Llegó sin pedirse</div><b>${t.extraArticulos} art.</b><div class="var">${t.extraUnidades} unidades</div></div></div>
+    <h3>Por proveedor</h3><div class="panel tabla-cont"><table>${cab('Proveedor')}<tbody>${r.porProveedor.map(x => fila(provTag(x.clave), x)).join('')}</tbody></table></div>
+    <h3 style="margin-top:14px">Por mes</h3><div class="panel tabla-cont"><table>${cab('Mes')}<tbody>${r.porMes.map(x => fila(mes(x.clave), x)).join('')}</tbody></table></div>
+    <h3 style="margin-top:14px">Pedidos</h3><div class="panel tabla-cont"><table><thead><tr><th>Pedido</th><th>Fecha</th><th>Tienda</th><th>Proveedor</th><th class="num">Und pedidas</th><th class="num">Despachadas</th><th class="num">% unidades</th><th class="num">% completos</th><th class="num">Sin pedirse</th><th></th></tr></thead><tbody>
+      ${r.pedidos.map(p => `<tr><td class="mono"><b>${esc(p.numero)}</b></td><td>${esc(p.fecha)}</td><td>${esc(p.sede)}</td><td>${provTag(p.proveedor)}</td><td class="num">${p.pedidas}</td><td class="num">${p.despachadas}</td>
+        <td class="num ${tono(p.pctUnidades)}">${pct(p.pctUnidades)}</td><td class="num ${tono(p.pctCompletos)}">${pct(p.pctCompletos)}</td><td class="num">${p.extraArticulos ? p.extraArticulos + ' art.' : '—'}</td><td><button class="btn chico" data-ped="${p.id}">Ver</button></td></tr>`).join('')}</tbody></table></div>
+    <div class="det" style="margin-top:6px">% unidades: unidades despachadas sobre las pedidas (lo que llegó de más no suma). % completos: artículos que llegaron completos. Sin pedirse: artículos que llegaron en la compra y no estaban en el pedido.</div>`;
+  const csvFila = (nom, x) => [nom, x.pedidos, x.pedidas, x.despachadas, x.negadas, numCsv(x.pctUnidades), x.completos, x.articulos, numCsv(x.pctCompletos), x.extraArticulos, x.extraUnidades];
+  const csv = [['Tipo', 'Clave', 'Pedidos', 'Und pedidas', 'Despachadas', 'Negadas', '% unidades', 'Art completos', 'Articulos', '% completos', 'Art sin pedirse', 'Und sin pedirse']]
+    .concat(r.porProveedor.map(x => ['Proveedor'].concat(csvFila(x.clave, x))), r.porMes.map(x => ['Mes'].concat(csvFila(x.clave, x))),
+      r.pedidos.map(p => ['Pedido'].concat(csvFila(p.numero + ' ' + p.proveedor, Object.assign({ pedidos: 1 }, p)))));
+  return { html, csv, enlazar: c => $$('[data-ped]', c).forEach(b => b.onclick = () => detallePedido(Number(b.dataset.ped))) };
+}
+
+function repMasVendidos(r) {
+  const art = r.por === 'ARTICULO', c = r.verCostos, campo = r.orden;
+  const max = Math.max(...r.filas.map(x => x[campo]), 1);
+  const nom = x => art ? `<span class="mono">${esc(x.codigoInterno)}</span> ${provTag(x.proveedor)} <span class="mono">${esc(x.codigoProveedor)}</span><div class="det">${esc(x.descripcion)}${x.aplicacion ? ' · ' + esc(x.aplicacion) : ''}</div>` : (r.por === 'PROVEEDOR' ? provTag(x.clave) : esc(x.clave));
+  const html = `<div class="kpis" style="margin-bottom:12px"><div class="kpi mini"><div class="t">Unidades vendidas</div><b>${usd(r.totales.unidades, 0)}</b><div class="var">${r.total} ${art ? 'artículos' : r.por === 'PROVEEDOR' ? 'proveedores' : 'categorías'}</div></div>
+      <div class="kpi mini"><div class="t">Venta (sin IVA)</div><b>$ ${usd(r.totales.venta)}</b></div></div>
+    <div class="panel tabla-cont"><table><thead><tr><th>#</th><th>${{ ARTICULO: 'Artículo', PROVEEDOR: 'Proveedor', CATEGORIA: 'Categoría' }[r.por]}</th><th class="num">Unidades</th><th class="num">Venta</th>${c ? '<th class="num">Margen</th>' : ''}<th style="width:110px"></th><th class="num">% del total</th><th class="num">Acumulado</th>${r.sedes.length > 1 ? r.sedes.map(s => `<th class="num">${esc(s)}</th>`).join('') : ''}</tr></thead><tbody>
+      ${r.filas.map((x, i) => `<tr><td class="det">${i + 1}</td><td>${nom(x)}</td><td class="num"><b>${x.unidades}</b></td><td class="num">$ ${usd(x.venta)}</td>${c ? `<td class="num">${usd(x.margen, 1)} %</td>` : ''}<td>${barraH(x[campo], max)}</td><td class="num">${usd(x.pct, 1)} %</td><td class="num det">${usd(x.acumulado, 1)} %</td>
+        ${r.sedes.length > 1 ? r.sedes.map(s => `<td class="num">${x.porSede[s] || '—'}</td>`).join('') : ''}</tr>`).join('') || '<tr><td colspan="9" class="det">Sin ventas en esas fechas.</td></tr>'}</tbody></table>
+      ${r.total > r.filas.length ? `<div class="det" style="margin-top:6px">Se muestran los ${r.filas.length} primeros de ${r.total}.</div>` : ''}
+      <div class="det" style="margin-top:6px">La marca y el modelo del vehículo se agregarán más adelante; por ahora la aplicación se ve bajo cada artículo.</div></div>`;
+  const csv = [[r.por === 'ARTICULO' ? 'Codigo interno' : r.por].concat(art ? ['Proveedor', 'Codigo proveedor', 'Descripcion', 'Aplicacion'] : [], ['Unidades', 'Venta'], c ? ['Margen %'] : [], ['% del total', 'Acumulado %'], r.sedes)]
+    .concat(r.filas.map(x => [art ? x.codigoInterno : x.clave].concat(art ? [x.proveedor, x.codigoProveedor, x.descripcion, x.aplicacion] : [], [x.unidades, numCsv(x.venta)], c ? [numCsv(x.margen)] : [], [numCsv(x.pct), numCsv(x.acumulado)], r.sedes.map(s => x.porSede[s] || 0))));
+  return { html, csv };
+}
+
+/** Filas del cierre: [etiqueta, clave, opciones]. */
+const FILAS_CIERRE = [
+  ['Venta neta (con IVA)', 'ventas'], ['IVA de facturas', 'iva'], ['Venta sin IVA', 'ventaSinIva'], ['Costo de lo vendido', 'costo', { costo: 1 }], ['Utilidad bruta', 'utilidad', { costo: 1, fuerte: 1 }],
+  ['Margen bruto', 'margen', { costo: 1, pct: 1 }], ['Gastos operativos', 'OPERATIVO'], ['Pérdidas (mercancía)', 'perdidas', { costo: 1 }], ['Intereses', 'FINANCIERO'],
+  ['Resultado del mes', 'resultado', { costo: 1, fuerte: 1 }], ['Retiros de socios y gastos personales', 'PERSONAL', { personal: 1 }], ['Inversiones', 'INVERSION'],
+  ['Notas de venta', 'notas', { entero: 1 }], ['Vendido a crédito', 'credito'], ['Cobrado (todas las formas)', 'cobrado'], ['Compras', 'compras'],
+  ['Meta de ventas', 'ventasMeta'], ['Días hábiles', 'diasHabiles', { entero: 1 }], ['Venta por día hábil', 'porDiaHabil'],
+  ['Inventario al Costo 1 (al cierre)', 'inventario', { costo: 1 }], ['Por cobrar a clientes (al cierre)', 'porCobrar'], ['Gastos por pagar (al cierre)', 'gastosPorPagar'],
+];
+function valorCierre(x, k, o) {
+  const v = x[k];
+  if (v === undefined) return '—';
+  if (o && o.pct) return usd(v, 1) + ' %';
+  if (o && o.entero) return usd(v, 0);
+  return (k === 'resultado' ? signo(v) : '$ ' + usd(v));
+}
+function repCierreMes(r) {
+  const sedes = Object.keys(r.sedes).sort();
+  const filas = FILAS_CIERRE.filter(f => r.total[f[1]] !== undefined && !(f[1] === 'diasHabiles'));
+  const zonas = Object.keys(r.zonas || {});
+  const html = `<div class="panel" style="margin-bottom:12px">${r.preliminar ? `<span class="est PENDIENTE">Preliminar</span> El mes no se ha cerrado: son los números a hoy. Ciérralo en <b>Finanzas → Apertura y cierre de mes</b>.` : `<span class="est PAGADA">Cerrado</span> Foto guardada por ${esc(r.cerradoPor)} el ${esc(r.cerradoEn)}. Si se registró algo después, vuelve a cerrar el mes para actualizarla.`}</div>
+    <div class="kpis" style="margin-bottom:12px"><div class="kpi mini"><div class="t">Venta neta</div><b>$ ${usd(r.total.ventas)}</b><div class="var">${r.total.ventasMeta ? 'meta $ ' + usd(r.total.ventasMeta) + ' · ' + usd(r.total.ventas / r.total.ventasMeta * 100, 1) + ' %' : 'sin meta cargada'}</div></div>
+      ${r.total.utilidad !== undefined ? `<div class="kpi mini verde"><div class="t">Utilidad bruta</div><b>$ ${usd(r.total.utilidad)}</b><div class="var">${usd(r.total.margen, 1)} % de margen</div></div><div class="kpi mini ${r.total.resultado < 0 ? 'rojo' : 'azul'}"><div class="t">Resultado</div><b>$ ${usd(r.total.resultado)}</b><div class="var">después de gastos, pérdidas e intereses</div></div>` : ''}
+      <div class="kpi mini ambar"><div class="t">Gastos operativos</div><b>$ ${usd(r.total.OPERATIVO)}</b><div class="var">${r.total.ventaSinIva ? usd(r.total.OPERATIVO / r.total.ventaSinIva * 100, 1) + ' % de la venta' : ''}</div></div></div>
+    <div class="panel tabla-cont"><h3>Por tienda</h3><table><thead><tr><th></th>${sedes.map(s => `<th class="num">${esc(s)}</th>`).join('')}<th class="num">Total</th></tr></thead><tbody>
+      ${filas.map(f => `<tr ${f[2] && f[2].fuerte ? 'class="fila-grupo"' : ''}><td>${f[0]}</td>${sedes.map(s => `<td class="num">${valorCierre(r.sedes[s], f[1], f[2])}</td>`).join('')}<td class="num"><b>${valorCierre(r.total, f[1], f[2])}</b></td></tr>`).join('')}
+      <tr><td>Días hábiles</td>${sedes.map(s => `<td class="num">${r.sedes[s].diasHabiles || '—'}</td>`).join('')}<td></td></tr></tbody></table></div>
+    ${zonas.length ? `<div class="panel tabla-cont"><h3>Por zona</h3><table><thead><tr><th></th>${zonas.map(z => `<th class="num">${esc(z)}</th>`).join('')}</tr></thead><tbody>
+      ${[['Pagos a proveedores', 'pagosProveedores'], ['Gastos pagados', 'gastosPagados'], ['Por pagar a proveedores (al cierre)', 'proveedores'], ['Préstamos recibidos por pagar', 'prestamosRecibidos'], ['Intereses por pagar', 'interesesPorPagar'], ['Préstamos dados por cobrar', 'prestamosDados']]
+        .map(f => `<tr><td>${f[0]}</td>${zonas.map(z => `<td class="num">$ ${usd(r.zonas[z][f[1]])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : ''}
+    ${r.gastosCategoria && r.gastosCategoria.length ? `<div class="panel tabla-cont"><h3>Gastos operativos por categoría contra el presupuesto</h3><table><thead><tr><th>Zona</th><th>Categoría</th><th class="num">Real</th><th class="num">Tope</th><th class="num">Disponible</th></tr></thead><tbody>
+      ${r.gastosCategoria.map(g => `<tr><td>${esc(g.zona)}</td><td>${esc(g.categoria)}</td><td class="num">$ ${usd(g.real)}</td><td class="num">${g.tope ? '$ ' + usd(g.tope) : '—'}</td><td class="num">${g.diferencia === null ? '—' : signo(g.diferencia)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+  const csv = [['Concepto'].concat(sedes, ['Total'])].concat(filas.map(f => [f[0]].concat(sedes.map(s => r.sedes[s][f[1]] === undefined ? '' : numCsv(r.sedes[s][f[1]])), [r.total[f[1]] === undefined ? '' : numCsv(r.total[f[1]])])));
+  return { html, csv };
+}
+function repCierreAnual(r) {
+  const u = r.total.utilidad !== undefined;
+  const max = Math.max(...r.meses.map(m => m.total.ventas), 1);
+  const html = `<div class="kpis" style="margin-bottom:12px"><div class="kpi mini"><div class="t">Venta neta ${esc(r.anio)}</div><b>$ ${usd(r.total.ventas)}</b><div class="var">${r.total.notas} notas</div></div>
+      ${u ? `<div class="kpi mini verde"><div class="t">Utilidad bruta</div><b>$ ${usd(r.total.utilidad)}</b><div class="var">${usd(r.total.margen, 1)} %</div></div><div class="kpi mini ${r.total.resultado < 0 ? 'rojo' : 'azul'}"><div class="t">Resultado</div><b>$ ${usd(r.total.resultado)}</b></div>` : ''}
+      <div class="kpi mini ambar"><div class="t">Gastos operativos</div><b>$ ${usd(r.total.OPERATIVO)}</b></div>
+      ${r.total.inventario !== undefined ? `<div class="kpi mini"><div class="t">Inventario (último mes)</div><b>$ ${usd(r.total.inventario)}</b></div>` : ''}</div>
+    <div class="panel tabla-cont"><h3>Mes a mes</h3><table><thead><tr><th>Mes</th><th></th><th class="num">Venta neta</th><th style="width:120px"></th><th class="num">Meta</th>${u ? '<th class="num">Utilidad</th><th class="num">Margen</th>' : ''}<th class="num">Gastos</th>${u ? '<th class="num">Resultado</th>' : ''}<th class="num">Compras</th></tr></thead><tbody>
+      ${r.meses.map(m => `<tr><td>${mesTxtRep(m.periodo)}</td><td>${m.cerrado ? '<span class="est PAGADA">Cerrado</span>' : '<span class="est PENDIENTE">A hoy</span>'}</td><td class="num"><b>$ ${usd(m.total.ventas)}</b></td><td>${barraH(m.total.ventas, max)}</td><td class="num">${m.total.ventasMeta ? '$ ' + usd(m.total.ventasMeta) : '—'}</td>
+        ${u ? `<td class="num">$ ${usd(m.total.utilidad)}</td><td class="num">${usd(m.total.margen, 1)} %</td>` : ''}<td class="num">$ ${usd(m.total.OPERATIVO)}</td>${u ? `<td class="num">${signo(m.total.resultado)}</td>` : ''}<td class="num">$ ${usd(m.total.compras)}</td></tr>`).join('')}
+      <tr class="fila-grupo"><td>Total</td><td></td><td class="num">$ ${usd(r.total.ventas)}</td><td></td><td class="num">${r.total.ventasMeta ? '$ ' + usd(r.total.ventasMeta) : '—'}</td>${u ? `<td class="num">$ ${usd(r.total.utilidad)}</td><td class="num">${usd(r.total.margen, 1)} %</td>` : ''}<td class="num">$ ${usd(r.total.OPERATIVO)}</td>${u ? `<td class="num">${signo(r.total.resultado)}</td>` : ''}<td class="num">$ ${usd(r.total.compras)}</td></tr></tbody></table></div>
+    <div class="panel tabla-cont"><h3>Por tienda en el año</h3><table><thead><tr><th>Tienda</th><th class="num">Venta neta</th>${u ? '<th class="num">Utilidad</th><th class="num">Margen</th>' : ''}<th class="num">Gastos</th>${u ? '<th class="num">Resultado</th>' : ''}</tr></thead><tbody>
+      ${r.porSede.map(s => `<tr><td>${esc(s.sede)}</td><td class="num">$ ${usd(s.ventas)}</td>${u ? `<td class="num">$ ${usd(s.utilidad)}</td><td class="num">${usd(s.margen, 1)} %</td>` : ''}<td class="num">$ ${usd(s.OPERATIVO)}</td>${u ? `<td class="num">${signo(s.resultado)}</td>` : ''}</tr>`).join('')}</tbody></table></div>`;
+  const csv = [['Mes', 'Cerrado', 'Venta neta', 'Meta'].concat(u ? ['Utilidad', 'Margen %'] : [], ['Gastos operativos'], u ? ['Resultado'] : [], ['Compras'])]
+    .concat(r.meses.map(m => [m.periodo, m.cerrado ? 'SI' : 'NO', numCsv(m.total.ventas), numCsv(m.total.ventasMeta)].concat(u ? [numCsv(m.total.utilidad), numCsv(m.total.margen)] : [], [numCsv(m.total.OPERATIVO)], u ? [numCsv(m.total.resultado)] : [], [numCsv(m.total.compras)])));
+  return { html, csv };
+}
+
+/* ───────────── Apertura y cierre de mes ───────────── */
+
+async function vMes(v, periodo) {
+  periodo = periodo || S.mesOp || hoyISO().slice(0, 7);
+  S.mesOp = periodo;
+  v.innerHTML = vacio('Cargando…', 'calendario');
+  let d;
+  try { d = await call('datosMes', periodo); } catch (e) { v.innerHTML = ''; return fallo(e); }
+  if (S.vista !== 'mes') return;
+  const ed = d.puedeEditar, u = d.verUtilidad;
+  const mias = t => S.ses.sedes[0] === '*' || S.ses.sedes.includes(t.sede);
+  const zonas = d.zonas;
+  const cats = [...new Set(d.gastos.map(g => g.categoria))];
+  const tot = d.tiendas.reduce((a, t) => ({ ventas: a.ventas + t.ventas, meta: a.meta + t.ventasMeta, proy: a.proy + t.proyeccion }), { ventas: 0, meta: 0, proy: 0 });
+  v.innerHTML = `<div class="cabecera"><div><h2>Apertura y cierre de mes</h2><small>Días hábiles, metas de venta y utilidad por tienda y tope de gastos por categoría. El cierre guarda la foto del mes; no bloquea las operaciones.</small></div><div class="espacio"></div>
+      <label class="det">Mes <input type="month" id="mesP" value="${esc(periodo)}"></label>
+      <button class="btn" id="mesRes">${ico('libro')} Resumen del mes</button>
+      ${ed ? `<button class="btn primario" id="mesCer">${ico('check')} ${d.cerrado ? 'Volver a cerrar' : 'Cerrar el mes'}</button>` : ''}</div>
+    ${d.cerrado ? `<div class="panel" style="margin-bottom:12px"><span class="est PAGADA">Cerrado</span> por ${esc(d.cerrado.usuario)} el ${esc(d.cerrado.fecha)}. Lo que se registre después con fecha de este mes se puede seguir cargando; vuelve a cerrar para actualizar la foto.</div>` : ''}
+    <div class="kpis" style="margin-bottom:12px"><div class="kpi mini"><div class="t">Vendido en el mes</div><b>$ ${usd(tot.ventas)}</b><div class="var">${tot.meta ? usd(tot.ventas / tot.meta * 100, 1) + ' % de la meta ($ ' + usd(tot.meta) + ')' : 'sin metas cargadas'}</div></div>
+      <div class="kpi mini azul"><div class="t">Proyección al cierre</div><b>$ ${usd(tot.proy)}</b><div class="var">al ritmo de venta por día hábil</div></div>
+      <div class="kpi mini"><div class="t">Días hábiles por defecto</div><b>${d.habilesPorDefecto}</b><div class="var">lunes a sábado de ${mesTxtRep(periodo)}</div></div></div>
+    <div class="panel tabla-cont"><h3>Tiendas</h3><table><thead><tr><th>Tienda</th><th>Estado</th><th class="num">Días hábiles</th><th class="num">Meta de ventas $</th>${u ? '<th class="num">Meta de utilidad $</th>' : ''}<th class="num">Vendido</th><th class="num">Esperado a hoy</th><th style="width:110px">Avance</th><th class="num">Venta / día hábil</th><th class="num">Proyección</th>${u ? '<th class="num">Utilidad</th>' : ''}<th class="num">Gastos</th></tr></thead><tbody>
+      ${d.tiendas.map(t => {
+        const e = ed && mias(t);
+        const inp = (cl, val, w, ph) => e ? `<input type="number" min="0" step="${cl === 'mDias' ? 1 : 0.01}" class="${cl}" data-s="${esc(t.sede)}" value="${val || ''}" ${ph ? `placeholder="${ph}"` : ''} style="width:${w}px;text-align:right">` : (val ? usd(val, cl === 'mDias' ? 0 : 2) : '—');
+        const atras = t.esperado !== null && t.ventas < t.esperado;
+        return `<tr><td><b>${esc(t.sede)}</b> <span class="det">${esc(t.nombre)}</span></td><td><span class="est ${t.estado === 'CERRADO' ? 'PAGADA' : t.estado === 'ABIERTO' ? 'CREDITO' : 'PENDIENTE'}">${{ SIN_ABRIR: 'Sin abrir', ABIERTO: 'Abierto', CERRADO: 'Cerrado' }[t.estado] || esc(t.estado)}</span></td>
+          <td class="num">${inp('mDias', t.diasHabiles, 60)}</td><td class="num">${inp('mVen', t.ventasMeta, 110, t.sugerido && t.sugerido.ventasMeta ? usd(t.sugerido.ventasMeta, 0) : '')}</td>${u ? `<td class="num">${inp('mUti', t.utilidadMeta, 110, t.sugerido && t.sugerido.utilidadMeta ? usd(t.sugerido.utilidadMeta, 0) : '')}</td>` : ''}
+          <td class="num"><b>$ ${usd(t.ventas)}</b></td><td class="num ${atras ? 'rojo' : ''}">${t.esperado === null ? '—' : '$ ' + usd(t.esperado)}</td>
+          <td>${t.avance === null ? '<span class="det">sin meta</span>' : barraH(t.ventas, t.ventasMeta, atras ? 'var(--ambar)' : 'var(--verde)') + `<div class="det">${usd(t.avance, 1)} %</div>`}</td>
+          <td class="num">$ ${usd(t.porDia)}<div class="det">${usd(t.transcurridos, 1)} de ${t.diasHabiles} días</div></td><td class="num">$ ${usd(t.proyeccion)}</td>${u ? `<td class="num">$ ${usd(t.utilidad)}</td>` : ''}<td class="num">$ ${usd(t.gastos)}</td></tr>`;
+      }).join('')}</tbody></table>
+      <div class="det" style="margin-top:6px">El avance esperado reparte la meta entre los días hábiles: a hoy van ${d.tiendas[0] ? usd(d.tiendas[0].transcurridos, 1) : 0} días hábiles transcurridos (proporción de lunes a sábado ya pasados). Los números en gris son las metas del mes anterior como referencia.</div></div>
+    <div class="panel tabla-cont"><h3>Tope de gastos operativos por categoría</h3>
+      ${cats.length ? `<table><thead><tr><th>Categoría</th>${zonas.map(z => `<th class="num">${esc(z.nombre)} · tope</th><th class="num">real</th>`).join('')}</tr></thead><tbody>
+      ${cats.map(c => `<tr><td>${esc(c)}</td>${zonas.map(z => { const g = d.gastos.find(x => x.zona === z.codigo && x.categoria === c) || { tope: 0, real: 0, pct: null, sugerido: 0 };
+        return `<td class="num">${ed ? `<input type="number" min="0" step="0.01" class="mGas" data-z="${esc(z.codigo)}" data-c="${esc(c)}" value="${g.tope || ''}" placeholder="${g.sugerido ? usd(g.sugerido, 0) : ''}" style="width:100px;text-align:right">` : (g.tope ? '$ ' + usd(g.tope) : '—')}</td>
+          <td class="num ${g.pct !== null && g.pct > 100 ? 'rojo' : ''}">$ ${usd(g.real)}${g.pct !== null ? `<div class="det">${usd(g.pct, 0)} %</div>` : ''}</td>`; }).join('')}</tr>`).join('')}</tbody></table>` : vacio('No hay categorías de gasto operativo en el catálogo.', 'cartera')}</div>
+    ${ed ? `<div class="fila-form"><label style="flex:1">Observación<input id="mObs" placeholder="Opcional: feriados, inventario físico, etc."></label><button class="btn primario grande" id="mGuardar">${ico('check')} Guardar apertura y presupuesto</button></div>` : ''}`;
+  $('#mesP').onchange = () => vMes(v, $('#mesP').value || periodo);
+  $('#mesRes').onclick = () => { S.fRep = S.fRep || {}; Object.assign(S.fRep, { vistaCierre: 'MES', periodo }); S.repTab = 'cierre'; ir('reportes'); };
+  if ($('#mGuardar')) $('#mGuardar').onclick = async () => {
+    const tiendas = $$('.mDias', v).map(i => ({ sede: i.dataset.s, diasHabiles: Number(i.value) || 0,
+      ventasMeta: Number(($$('.mVen', v).find(x => x.dataset.s === i.dataset.s) || {}).value) || 0,
+      utilidadMeta: Number(($$('.mUti', v).find(x => x.dataset.s === i.dataset.s) || {}).value) || 0 }));
+    const gastos = $$('.mGas', v).map(i => ({ zona: i.dataset.z, categoria: i.dataset.c, monto: Number(i.value) || 0 }));
+    try { await conCarga(call('abrirMes', { periodo, tiendas, gastos, observacion: $('#mObs').value })); aviso('Apertura de ' + mesTxtRep(periodo) + ' guardada.'); vMes(v, periodo); } catch (e) { fallo(e); }
+  };
+  if ($('#mesCer')) $('#mesCer').onclick = async () => {
+    if (!confirm(`¿${d.cerrado ? 'Volver a cerrar' : 'Cerrar'} ${mesTxtRep(periodo)}? Se guardan los totales del mes (ventas, utilidad, gastos, inventario y cuentas). Las operaciones no se bloquean.`)) return;
+    try { const r = await conCarga(call('cerrarMes', periodo)); aviso(mesTxtRep(periodo) + ' cerrado: venta $ ' + usd(r.total.ventas)); vMes(v, periodo); } catch (e) { fallo(e); }
+  };
+}
+
+/* ───────────── Finanzas: estado financiero, proyecciones y diferencial cambiario ───────────── */
+
+async function vFinanzas(v, tab) {
+  tab = tab || S.finTab || 'estado';
+  S.finTab = tab;
+  const hoy = hoyISO();
+  S.fFin = S.fFin || { desde: hoy.slice(0, 5) + '01-01', hasta: hoy, zona: '' };
+  const f = S.fFin;
+  const zonas = S.ini.zonas || [...new Set(S.ini.sedes.map(s => s.zona).filter(Boolean))].map(z => ({ codigo: z, nombre: z }));
+  const tabs = [['estado', 'Estado financiero'], ['proy', 'Proyecciones'], ['dif', 'Diferencial cambiario']];
+  v.innerHTML = `<div class="cabecera"><div><h2>Finanzas</h2><small>Montos en dólares · se imprimen en tamaño carta</small></div><div class="espacio"></div>
+      <button class="btn" id="fnCsv">${ico('libro')} Exportar CSV</button><button class="btn" id="fnPrn">${ico('imprimir')} Imprimir</button></div>
+    <div class="tabs">${tabs.map(t => `<button data-t="${t[0]}" class="${tab === t[0] ? 'activo' : ''}">${t[1]}</button>`).join('')}</div>
+    <div class="panel"><div class="fila-form">
+      ${tab !== 'dif' ? `<label>Zona<select id="ffZ"><option value="">Todas</option>${zonas.map(z => `<option value="${esc(z.codigo)}" ${f.zona === z.codigo ? 'selected' : ''}>${esc(z.nombre || z.codigo)}</option>`).join('')}</select></label>` : `<label>Tienda<select id="ffS"><option value="">Todas</option>${misSedesPv().map(s => `<option value="${esc(s.codigo)}" ${f.sede === s.codigo ? 'selected' : ''}>${esc(s.codigo)}</option>`).join('')}</select></label>`}
+      ${tab !== 'proy' ? `<label>Desde<input type="date" id="ffD" value="${esc(f.desde)}"></label><label>Hasta<input type="date" id="ffH" value="${esc(f.hasta)}"></label>` : '<span class="det">Mes en curso y los dos siguientes</span>'}
+      <button class="btn primario" id="ffOk">${ico('grafico')} Ver</button></div></div><div id="fnCont">${vacio('Cargando…', 'balanza')}</div>`;
+  $$('.tabs button', v).forEach(b => b.onclick = () => vFinanzas(v, b.dataset.t));
+  $('#ffOk').onclick = () => {
+    if ($('#ffZ')) f.zona = $('#ffZ').value;
+    if ($('#ffS')) f.sede = $('#ffS').value;
+    if ($('#ffD')) { f.desde = $('#ffD').value; f.hasta = $('#ffH').value; }
+    vFinanzas(v, tab);
+  };
+  const fn = { estado: 'estadoFinanciero', proy: 'proyecciones', dif: 'diferencialCambiario' }[tab];
+  let r;
+  try { r = await call(fn, tab === 'dif' ? { desde: f.desde, hasta: f.hasta, sede: f.sede || '' } : { desde: f.desde, hasta: f.hasta, zona: f.zona }); } catch (e) { $('#fnCont').innerHTML = ''; return fallo(e); }
+  if (S.vista !== 'finanzas' || S.finTab !== tab) return;
+  const out = ({ estado: finEstado, proy: finProyecciones, dif: finDiferencial })[tab](r);
+  $('#fnCont').innerHTML = out.html;
+  const titulo = `${tabs.find(t => t[0] === tab)[1]} · ${tab === 'dif' ? (f.sede || 'todas las tiendas') : (f.zona || 'todas las zonas')} · ${tab === 'proy' ? 'desde ' + mesTxtRep(r.actual) : r.desde + ' a ' + r.hasta}`;
+  $('#fnCsv').onclick = () => csvDescargar(`finanzas-${tab}-${hoy}`, out.csv);
+  $('#fnPrn').onclick = () => imprimirCarta(titulo, out.html);
+}
+
+function finEstado(r) {
+  const R = r.resultados, F = r.flujo, A = r.posicion.activos, P = r.posicion.pasivos;
+  const pct = n => R.ventaNeta ? `<span class="det">${usd(n / R.ventaNeta * 100, 1)} %</span>` : '';
+  const fila = (t, n, o) => `<tr ${o && o.g ? 'class="fila-grupo"' : ''}><td>${o && o.s ? '&nbsp;&nbsp;&nbsp;' : ''}${t}</td><td class="num">${o && o.neg ? '(' : ''}$ ${usd(n)}${o && o.neg ? ')' : ''}</td><td class="num">${o && o.p === false ? '' : pct(n)}</td></tr>`;
+  const html = `<div class="kpis" style="margin-bottom:12px"><div class="kpi mini"><div class="t">Venta sin IVA</div><b>$ ${usd(R.ventaNeta)}</b></div><div class="kpi mini verde"><div class="t">Utilidad bruta</div><b>$ ${usd(R.utilidadBruta)}</b><div class="var">${usd(R.margenBruto, 1)} %</div></div>
+      <div class="kpi mini ${R.utilidadNeta < 0 ? 'rojo' : 'azul'}"><div class="t">Utilidad neta</div><b>$ ${usd(R.utilidadNeta)}</b><div class="var">${usd(R.margenNeto, 1)} % de la venta</div></div>
+      <div class="kpi mini"><div class="t">Capital de trabajo (hoy)</div><b>$ ${usd(r.posicion.capitalTrabajo)}</b><div class="var">activos − pasivos</div></div></div>
+    <div class="grid2"><div class="panel"><h3>Resultados del ${esc(r.desde)} al ${esc(r.hasta)}</h3><table><tbody>
+      ${fila('Ventas netas (con IVA)', R.ventas, { p: false })}${fila('IVA de facturas', R.iva, { s: 1, neg: 1, p: false })}${fila('Venta sin IVA', R.ventaNeta, { g: 1 })}
+      ${fila('Costo de lo vendido', R.costo, { s: 1, neg: 1 })}${fila('Utilidad bruta', R.utilidadBruta, { g: 1 })}
+      ${fila('Gastos operativos', R.gastosOperativos, { s: 1, neg: 1 })}${fila('Pérdidas de mercancía', R.perdidas, { s: 1, neg: 1 })}${fila('Utilidad operativa', R.utilidadOperativa, { g: 1 })}
+      ${fila('Intereses y gastos financieros', R.gastosFinancieros, { s: 1, neg: 1 })}${fila('Utilidad neta', R.utilidadNeta, { g: 1 })}
+      ${R.retirosSocios !== undefined ? fila('Retiros de socios y gastos personales', R.retirosSocios, { s: 1 }) : ''}${fila('Inversiones', R.inversiones, { s: 1 })}</tbody></table>
+      <div class="det" style="margin-top:6px">Los retiros de socios y las inversiones no restan de la utilidad: salen del resultado, no del negocio.</div></div>
+    <div class="panel"><h3>Posición a hoy</h3><table><tbody>
+      <tr class="fila-grupo"><td>Activos</td><td class="num">$ ${usd(A.total)}</td></tr>
+      <tr><td>&nbsp;&nbsp;&nbsp;Inventario al Costo 1${A.transito ? ` <span class="det">(incluye $ ${usd(A.transito)} en tránsito)</span>` : ''}</td><td class="num">$ ${usd(A.inventario)}</td></tr>
+      <tr><td>&nbsp;&nbsp;&nbsp;Por cobrar a clientes</td><td class="num">$ ${usd(A.porCobrarClientes)}</td></tr>
+      <tr><td>&nbsp;&nbsp;&nbsp;Préstamos dados por cobrar</td><td class="num">$ ${usd(A.prestamosDados)}</td></tr>
+      <tr><td>&nbsp;&nbsp;&nbsp;Anticipos a proveedores</td><td class="num">$ ${usd(A.anticiposProveedores)}</td></tr>
+      <tr class="fila-grupo"><td>Pasivos</td><td class="num">$ ${usd(P.total)}</td></tr>
+      <tr><td>&nbsp;&nbsp;&nbsp;Proveedores</td><td class="num">$ ${usd(P.proveedores)}</td></tr>
+      <tr><td>&nbsp;&nbsp;&nbsp;Préstamos recibidos (capital)</td><td class="num">$ ${usd(P.prestamosRecibidos)}</td></tr>
+      <tr><td>&nbsp;&nbsp;&nbsp;Intereses por pagar</td><td class="num">$ ${usd(P.interesesPorPagar)}</td></tr>
+      <tr><td>&nbsp;&nbsp;&nbsp;Gastos por pagar</td><td class="num">$ ${usd(P.gastosPorPagar)}</td></tr>
+      <tr class="fila-grupo"><td>Capital de trabajo</td><td class="num">${signo(r.posicion.capitalTrabajo)}</td></tr>
+      <tr><td class="det">Entre tiendas (se compensa dentro de la empresa)</td><td class="num det">debe $ ${usd(r.posicion.entreTiendas.debe)} · le deben $ ${usd(r.posicion.entreTiendas.leDeben)}</td></tr></tbody></table>
+      <div class="det" style="margin-top:6px">El sistema no lleva el saldo de los bancos ni de las cajas, por eso no aparecen como activo.</div></div></div>
+    <div class="grid2"><div class="panel"><h3>Flujo del período</h3><table><tbody>
+      <tr><td>Cobrado a clientes</td><td class="num">$ ${usd(F.cobrado)}</td></tr><tr><td>Préstamos recibidos</td><td class="num">$ ${usd(F.prestamosRecibidos)}</td></tr><tr><td>Préstamos cobrados</td><td class="num">$ ${usd(F.prestamosCobrados)}</td></tr>
+      <tr><td>Pagos a proveedores</td><td class="num">($ ${usd(F.pagosProveedores)})</td></tr><tr><td>Gastos pagados</td><td class="num">($ ${usd(F.gastosPagados)})</td></tr><tr><td>Préstamos pagados</td><td class="num">($ ${usd(F.prestamosPagados)})</td></tr><tr><td>Préstamos dados</td><td class="num">($ ${usd(F.prestamosDados)})</td></tr>
+      <tr class="fila-grupo"><td>Flujo neto</td><td class="num">${signo(F.neto)}</td></tr>
+      <tr><td class="det">Compras del período (a crédito y contado)</td><td class="num det">$ ${usd(F.compras)}</td></tr><tr><td class="det">Ventas a crédito del período</td><td class="num det">$ ${usd(F.ventasCredito)}</td></tr></tbody></table></div>
+    <div class="panel tabla-cont"><h3>Por tienda</h3><table><thead><tr><th>Tienda</th><th class="num">Venta sin IVA</th><th class="num">Utilidad bruta</th><th class="num">Gastos</th><th class="num">Utilidad neta</th><th class="num">Inventario</th></tr></thead><tbody>
+      ${r.porSede.map(s => `<tr><td>${esc(s.sede)}</td><td class="num">$ ${usd(s.ventaNeta)}</td><td class="num">$ ${usd(s.utilidadBruta)}<div class="det">${usd(s.margen, 1)} %</div></td><td class="num">$ ${usd(s.gastosOperativos + s.perdidas + s.financiero)}</td><td class="num">${signo(s.utilidadNeta)}</td><td class="num">$ ${usd(s.inventario)}</td></tr>`).join('')}</tbody></table></div></div>`;
+  const csv = [['Concepto', 'Monto'], ['Ventas netas', numCsv(R.ventas)], ['IVA', numCsv(R.iva)], ['Venta sin IVA', numCsv(R.ventaNeta)], ['Costo', numCsv(R.costo)], ['Utilidad bruta', numCsv(R.utilidadBruta)],
+    ['Gastos operativos', numCsv(R.gastosOperativos)], ['Perdidas', numCsv(R.perdidas)], ['Utilidad operativa', numCsv(R.utilidadOperativa)], ['Gastos financieros', numCsv(R.gastosFinancieros)], ['Utilidad neta', numCsv(R.utilidadNeta)],
+    ['Inventario', numCsv(A.inventario)], ['Por cobrar clientes', numCsv(A.porCobrarClientes)], ['Prestamos dados', numCsv(A.prestamosDados)], ['Anticipos proveedores', numCsv(A.anticiposProveedores)],
+    ['Proveedores por pagar', numCsv(P.proveedores)], ['Prestamos recibidos', numCsv(P.prestamosRecibidos)], ['Intereses por pagar', numCsv(P.interesesPorPagar)], ['Gastos por pagar', numCsv(P.gastosPorPagar)], ['Capital de trabajo', numCsv(r.posicion.capitalTrabajo)],
+    ['Cobrado', numCsv(F.cobrado)], ['Pagos proveedores', numCsv(F.pagosProveedores)], ['Gastos pagados', numCsv(F.gastosPagados)], ['Flujo neto', numCsv(F.neto)]];
+  return { html, csv };
+}
+
+function finProyecciones(r) {
+  const u = r.margen !== undefined;
+  const hist = r.historia.slice(-12);
+  const serie = hist.map(h => ({ x: h.periodo, y: h.periodo === r.actual ? null : h.ventas }));
+  const proy = [hist.length > 1 ? { x: hist[hist.length - 2].periodo, y: hist[hist.length - 2].ventas } : null].filter(Boolean).concat(r.meses.map(m => ({ x: m.periodo, y: m.ventas })));
+  const graf = graficoLineas([{ nombre: 'Ventas reales', color: 'var(--primario,#1e3a5f)', puntos: serie }, { nombre: 'Proyección', color: 'var(--azul,#2563b8)', punteada: true, puntos: proy }], { titulo: 'Ventas mensuales y proyección', desdeCero: true, cortarX: 2 });
+  const html = `<div class="kpis" style="margin-bottom:12px"><div class="kpi mini"><div class="t">Venta por día hábil</div><b>$ ${usd(r.porDiaHabil)}</b><div class="var">ponderada a los meses recientes</div></div>
+      <div class="kpi mini ${r.tendencia < 0 ? 'rojo' : 'verde'}"><div class="t">Tendencia mensual</div><b>${r.tendencia > 0 ? '+' : ''}${usd(r.tendencia, 1)} %</b><div class="var">limitada a ±10 %</div></div>
+      ${u ? `<div class="kpi mini"><div class="t">Margen usado</div><b>${usd(r.margen, 1)} %</b></div>` : ''}
+      <div class="kpi mini ambar"><div class="t">Gastos por mes</div><b>$ ${usd(Math.max(r.gastosPromedio, r.gastosFijos))}</b><div class="var">promedio $ ${usd(r.gastosPromedio)} · fijos $ ${usd(r.gastosFijos)}</div></div></div>
+    <div class="panel"><h3>Ventas mensuales y proyección</h3>${graf}</div>
+    <div class="panel tabla-cont"><h3>Próximos 3 meses</h3><table><thead><tr><th></th>${r.meses.map(m => `<th class="num">${mesTxtRep(m.periodo)}</th>`).join('')}</tr></thead><tbody>
+      <tr><td>Días hábiles</td>${r.meses.map(m => `<td class="num">${usd(m.habiles, m.habiles % 1 ? 1 : 0)}</td>`).join('')}</tr>
+      <tr class="fila-grupo"><td>Ventas proyectadas</td>${r.meses.map(m => `<td class="num">$ ${usd(m.ventas)}${m.vendidoHastaHoy !== null ? `<div class="det">ya vendido $ ${usd(m.vendidoHastaHoy)}</div>` : ''}</td>`).join('')}</tr>
+      ${u ? `<tr><td>Utilidad bruta</td>${r.meses.map(m => `<td class="num">$ ${usd(m.utilidad)}</td>`).join('')}</tr>` : ''}
+      <tr><td>Gastos operativos</td>${r.meses.map(m => `<td class="num">$ ${usd(m.gastos)}</td>`).join('')}</tr>
+      ${u ? `<tr class="fila-grupo"><td>Resultado</td>${r.meses.map(m => `<td class="num">${signo(m.resultado)}</td>`).join('')}</tr>` : ''}
+      <tr><td>Por cobrar que vence (o vencido)</td>${r.meses.map(m => `<td class="num">$ ${usd(m.porCobrarVence)}</td>`).join('')}</tr>
+      <tr><td>Nuevo crédito a clientes</td>${r.meses.map(m => `<td class="num">$ ${usd(m.creditoNuevo)}</td>`).join('')}</tr>
+      <tr><td>Proveedores que vencen</td>${r.meses.map(m => `<td class="num">$ ${usd(m.proveedoresVence)}</td>`).join('')}</tr>
+      <tr><td>Gastos por pagar que vencen</td>${r.meses.map(m => `<td class="num">$ ${usd(m.gastosVence)}</td>`).join('')}</tr>
+      <tr><td>Cuotas e intereses de préstamos</td>${r.meses.map(m => `<td class="num">$ ${usd(m.prestamosVence)}</td>`).join('')}</tr>
+      <tr class="fila-grupo"><td>Total por pagar que vence</td>${r.meses.map(m => `<td class="num">$ ${usd(m.porPagarVence)}</td>`).join('')}</tr></tbody></table>
+      <div class="det" style="margin-top:6px">Ventas = venta por día hábil × tendencia × estacionalidad (cuando hay un año de historia) × días hábiles del mes (los de la apertura, o lunes a sábado). Lo vencido se suma al mes en curso. Gastos: el mayor entre el promedio de los últimos 3 meses y los gastos fijos.</div></div>
+    <div class="panel"><h3>Lectura del negocio</h3><ul class="lista-simple">${r.ideas.map(i => `<li>${esc(i)}</li>`).join('') || '<li class="det">Sin alertas.</li>'}</ul></div>`;
+  const csv = [['Concepto'].concat(r.meses.map(m => m.periodo)), ['Dias habiles'].concat(r.meses.map(m => numCsv(m.habiles))), ['Ventas'].concat(r.meses.map(m => numCsv(m.ventas)))]
+    .concat(u ? [['Utilidad'].concat(r.meses.map(m => numCsv(m.utilidad)))] : [], [['Gastos'].concat(r.meses.map(m => numCsv(m.gastos))), ['Por cobrar que vence'].concat(r.meses.map(m => numCsv(m.porCobrarVence))), ['Por pagar que vence'].concat(r.meses.map(m => numCsv(m.porPagarVence)))]);
+  return { html, csv };
+}
+
+function finDiferencial(r) {
+  const R = r.resumen;
+  const graf = graficoLineas([{ nombre: 'BCV', color: 'var(--primario,#1e3a5f)', puntos: r.tasas.map(t => ({ x: t.dia, y: t.bcv })) }, { nombre: 'Implícita', color: 'var(--ambar,#b45309)', puntos: r.tasas.filter(t => t.impl).map(t => ({ x: t.dia, y: t.impl })) }],
+    { titulo: 'Tasa BCV e implícita', cortarX: 5, formato: n => usd(n, 2) });
+  const fila = (t, x, nota) => `<tr><td>${t}<div class="det">${nota}</div></td><td class="num">${x.n}</td><td class="num">Bs ${usd(x.bs)}</td><td class="num">$ ${usd(x.registrado)}</td><td class="num">$ ${usd(x.aBcv)}</td><td class="num">$ ${usd(x.aImpl)}</td><td class="num"><b>${signo(x.resultado)}</b></td></tr>`;
+  const html = `<div class="kpis" style="margin-bottom:12px"><div class="kpi mini"><div class="t">BCV</div><b>${usd(r.fin.bcv)}</b><div class="var">${r.variacion.bcv === null ? '' : (r.variacion.bcv > 0 ? '+' : '') + usd(r.variacion.bcv, 2) + ' % en el período'}</div></div>
+      <div class="kpi mini ambar"><div class="t">Implícita</div><b>${r.fin.impl ? usd(r.fin.impl) : '—'}</b><div class="var">${r.variacion.impl === null ? 'sin datos al inicio' : (r.variacion.impl > 0 ? '+' : '') + usd(r.variacion.impl, 2) + ' % en el período'}</div></div>
+      <div class="kpi mini"><div class="t">Brecha promedio</div><b>${r.brechaPromedio === null ? '—' : usd(r.brechaPromedio, 2) + ' %'}</b><div class="var">implícita sobre BCV</div></div>
+      <div class="kpi mini ${R.total < 0 ? 'rojo' : 'verde'}"><div class="t">Ganancia o pérdida cambiaria</div><b>$ ${usd(R.total)}</b><div class="var">a la tasa implícita del día</div></div></div>
+    <div class="panel"><h3>Tasa BCV e implícita</h3>${graf}</div>
+    <div class="panel tabla-cont"><h3>Ganancia o pérdida en bolívares</h3><table><thead><tr><th>Movimiento</th><th class="num">Operaciones</th><th class="num">Bolívares</th><th class="num">Registrado en $</th><th class="num">Valen a BCV</th><th class="num">Valen a implícita</th><th class="num">Resultado</th></tr></thead><tbody>
+      ${fila('Cobros a clientes en Bs', R.cobros, 'gana si los Bs cobrados valen más a la implícita que lo registrado')}
+      ${fila('Pagos a proveedores en Bs', R.proveedores, 'gana si se abonó más deuda de lo que valen esos Bs')}
+      ${fila('Gastos pagados en Bs', R.gastos, 'gana si el gasto se registró por más de lo que valen esos Bs')}
+      <tr class="fila-grupo"><td>Total</td><td></td><td></td><td></td><td></td><td></td><td class="num">${signo(R.total)}</td></tr></tbody></table>
+      <div class="det" style="margin-top:6px">Compara lo registrado en dólares con lo que valen esos bolívares a la tasa implícita del día de la operación. Un cobro a Precio 2 a tasa BCV suele dar pérdida si la implícita está por encima: es lo que el Precio 2 debe compensar.</div></div>
+    <div class="grid2"><div class="panel tabla-cont"><h3>Cobros por forma de pago</h3><table><thead><tr><th>Forma</th><th class="num">Bs</th><th class="num">Registrado</th><th class="num">Resultado</th></tr></thead><tbody>
+      ${r.porMetodo.map(m => `<tr><td>${esc(m.metodo)}</td><td class="num">${usd(m.bs)}</td><td class="num">$ ${usd(m.registrado)}</td><td class="num">${signo(m.resultado)}</td></tr>`).join('') || '<tr><td colspan="4" class="det">Sin cobros en Bs.</td></tr>'}</tbody></table></div>
+    <div class="panel tabla-cont"><h3>Por mes</h3><table><thead><tr><th>Mes</th><th class="num">Cobros</th><th class="num">Proveedores</th><th class="num">Gastos</th><th class="num">Total</th></tr></thead><tbody>
+      ${r.meses.map(m => `<tr><td>${mesTxtRep(m.mes)}</td><td class="num">${signo(m.cobros)}</td><td class="num">${signo(m.proveedores)}</td><td class="num">${signo(m.gastos)}</td><td class="num"><b>${signo(m.total)}</b></td></tr>`).join('') || '<tr><td colspan="5" class="det">Sin movimientos en Bs.</td></tr>'}</tbody></table></div></div>
+    <div class="panel tabla-cont"><h3>Tasas del período</h3><table><thead><tr><th>Día</th><th class="num">BCV</th><th class="num">Implícita</th><th class="num">Brecha</th></tr></thead><tbody>
+      ${r.tasas.slice().reverse().slice(0, 120).map(t => `<tr><td>${esc(t.dia)}</td><td class="num">${usd(t.bcv)}</td><td class="num">${t.impl ? usd(t.impl) : '—'}</td><td class="num">${pctTxt(t.brecha)}</td></tr>`).join('') || '<tr><td colspan="4" class="det">Sin tasas cargadas.</td></tr>'}</tbody></table></div>`;
+  const csv = [['Dia', 'BCV', 'Implicita', 'Brecha %']].concat(r.tasas.map(t => [t.dia, numCsv(t.bcv), numCsv(t.impl), t.brecha === null ? '' : numCsv(t.brecha)]));
+  return { html, csv };
+}
+</script>

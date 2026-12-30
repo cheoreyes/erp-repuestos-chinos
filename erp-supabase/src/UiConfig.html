@@ -1,0 +1,310 @@
+<script>
+/* ERP Repuestos Chinos v2 — Administración: proveedores (color, implícito, márgenes), usuarios, roles, tiendas, parámetros y auditoría */
+'use strict';
+
+/* ─────────── Proveedores ─────────── */
+async function vProveedores(v) {
+  v.innerHTML = `<div class="cabecera"><div><h2>Proveedores</h2><small>Cada proveedor tiene un color para identificarlo en todo el sistema y sus propios factores de costo y precio</small></div>
+    <div class="espacio"></div><button class="btn primario" id="pvNuevo">${ico('mas')} Nuevo proveedor</button></div>
+    <div class="panel"><p class="nota"><b>Costo 2</b> = Costo 1 × implícito (solo si el proveedor lo aplica) ·
+      <b class="p1">Precio 1 sugerido</b> = Costo 1 × reposición × margen 1 × IVA de venta ·
+      <b class="p2">Precio 2 sugerido</b> = Costo 2 × reposición × margen 2 × IVA de venta.</p>
+      <input id="pvFiltro" placeholder="Filtrar proveedor…" style="margin-top:10px;width:100%"></div><div id="pvCont"></div>`;
+  let l;
+  try { l = S.provs = await conCarga(call('listarProveedores')); } catch (e) { return fallo(e); }
+  const pintar = () => {
+    const q = norm($('#pvFiltro').value);
+    $('#pvCont').innerHTML = `<div class="tabla-cont"><table><thead><tr><th>Proveedor</th><th class="num">Reposición</th><th>Implícito</th><th class="num">Margen 1</th><th class="num">Margen 2</th><th class="num">IVA venta</th>
+      <th class="num">Desc. compras</th><th class="num">IVA compras</th><th class="num">Días crédito</th><th>Estado</th><th></th></tr></thead><tbody>
+      ${l.filter(p => norm(p.nombre + ' ' + (p.razon || '')).includes(q)).map(p => `<tr class="item-prov" style="--c:${esc(p.color)}"><td>${provTag(p.nombre, true)}<div class="det">${esc(p.razon || '')} ${esc(p.rif || '')}</div></td>
+        <td class="num">${usd(p.reposicion, 3)}</td><td>${p.aplicaImplicito ? `<b>× ${usd(p.implicito, 3)}</b>` : '<span class="det">no aplica</span>'}</td><td class="num">${usd(p.margen1, 3)}</td><td class="num">${usd(p.margen2, 3)}</td>
+        <td class="num">${usd(p.ivaVenta, 3)}</td><td class="num">${p.descuentoCompras ? usd(p.descuentoCompras) + ' %' : ''}</td><td class="num">${p.ivaCompras ? usd(p.ivaCompras) + ' %' : ''}</td><td class="num">${p.diasCredito || ''}</td>
+        <td><span class="est ${p.activo ? 'APROBADO' : 'ANULADO'}">${p.activo ? 'Activo' : 'Inactivo'}</span></td><td><button class="btn chico" data-p="${esc(p.nombre)}">Editar</button></td></tr>`).join('')}</tbody></table></div>`;
+    $$('#pvCont [data-p]').forEach(b => b.onclick = () => formProveedor(l.find(p => p.nombre === b.dataset.p)));
+  };
+  $('#pvFiltro').oninput = pintar; pintar();
+  $('#pvNuevo').onclick = () => formProveedor(null);
+}
+function formProveedor(p) {
+  const nuevo = !p;
+  p = p || { color: '#2563b8', reposicion: 1, aplicaImplicito: false, implicito: 1, margen1: 1.5, margen2: 1.5, ivaVenta: 1, ivaCompras: 0, descuentoCompras: 0, descuentoCompras2: 0, docCompra: 'FACTURA', diasCredito: 0, activo: true };
+  const num = (n, k, t, paso) => `<label>${t}<input name="${k}" type="number" step="${paso || '0.001'}" min="0" value="${esc(p[k])}"></label>`;
+  abrirModal(`<h2>${nuevo ? 'Nuevo proveedor' : 'Editar ' + esc(p.nombre)}</h2>
+    <form id="fPv" class="grid3" style="margin-top:12px">
+      <label>Nombre<input name="nombre" value="${esc(p.nombre)}" ${nuevo ? 'required' : 'readonly'}></label>
+      <label>Razón social<input name="razon" value="${esc(p.razon)}"></label>
+      <label>RIF<input name="rif" value="${esc(p.rif)}"></label>
+      <label>Color de identificación<div style="display:flex;gap:8px;align-items:center"><input type="color" name="color" value="${esc(p.color)}"><span id="pvMuestra">${provTag(p.nombre || 'MUESTRA', true)}</span></div></label>
+      <label>Activo<select name="activo"><option value="true">Sí</option><option value="false" ${p.activo === false ? 'selected' : ''}>No</option></select></label><div></div>
+      <div style="grid-column:span 3"><h3 style="margin:6px 0 0">Factores de costo y precio</h3></div>
+      ${num(0, 'reposicion', 'Reposición')}
+      <label>¿Aplica implícito?<select name="aplicaImplicito"><option value="false">No (Costo 2 = Costo 1)</option><option value="true" ${p.aplicaImplicito ? 'selected' : ''}>Sí</option></select></label>
+      ${num(0, 'implicito', 'Implícito')}
+      ${num(0, 'margen1', 'Margen 1 (Precio 1, divisas)')}${num(0, 'margen2', 'Margen 2 (Precio 2, bolívares)')}${num(0, 'ivaVenta', 'IVA de venta (factor, ej. 1,16)')}
+      <div style="grid-column:span 3"><h3 style="margin:6px 0 0">Compras</h3></div>
+      <label>Entrega habitualmente<select name="docCompra"><option value="FACTURA">Factura (con IVA)</option><option value="NOTA" ${p.docCompra === 'NOTA' ? 'selected' : ''}>Nota (sin IVA)</option></select></label>
+      ${num(0, 'descuentoCompras', 'Descuento habitual (%)', '0.01')}${num(0, 'descuentoCompras2', 'Segundo descuento (%) · en cascada', '0.01')}
+      ${num(0, 'ivaCompras', 'IVA en sus facturas (%) · 0 si no lleva', '0.01')}${num(0, 'diasCredito', 'Días de crédito', '1')}<div></div>
+      <label>Teléfono de WhatsApp<input name="telefono" value="${esc(p.telefono || '')}" placeholder="0414-1234567" inputmode="tel"></label>
+      <label style="grid-column:span 2">Observación<input name="observacion" value="${esc(p.observacion)}"></label>
+      <div class="nota" id="pvEj" style="grid-column:span 3"></div>
+      <div style="grid-column:span 3;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Guardar</button></div>
+    </form>`, 900);
+  const f = $('#fPv');
+  const ejemplo = () => {
+    const d = Object.fromEntries(new FormData(f).entries());
+    const imp = d.aplicaImplicito === 'true' ? Number(d.implicito) || 1 : 1;
+    const c1 = 10, c2 = c1 * imp;
+    $('#pvEj').innerHTML = `Ejemplo con Costo 1 = $ 10: Costo 2 = $ ${usd(c2)} · <b class="p1">Precio 1 sugerido $ ${usd(c1 * d.reposicion * d.margen1 * d.ivaVenta)}</b> · <b class="p2">Precio 2 sugerido $ ${usd(c2 * d.reposicion * d.margen2 * d.ivaVenta)}</b>`;
+    $('#pvMuestra').innerHTML = `<span class="prov chip" style="--c:${esc(d.color)}">${esc(d.nombre || 'MUESTRA')}</span>`;
+  };
+  f.addEventListener('input', ejemplo); ejemplo();
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(f).entries());
+    d.aplicaImplicito = d.aplicaImplicito === 'true'; d.activo = d.activo === 'true';
+    try {
+      await conCarga(call('guardarProveedor', d, nuevo));
+      S.ini = await call('refrescarInicial'); S.provs = null;
+      cerrarModal(); aviso('Proveedor guardado.', 'ok'); vProveedores($('#vista'));
+    } catch (err) { fallo(err); }
+  });
+}
+
+/* ─────────── Auditoría ─────────── */
+async function vAuditoria(v) {
+  v.innerHTML = `<div class="cabecera"><div><h2>Auditoría</h2><small>Quién hizo qué y cuándo (últimos 500 registros)</small></div></div>
+    <div class="panel fila-form"><label>Módulo<select id="auMod"><option value="">Todos</option>${['SESION', 'CATALOGO', 'INVENTARIO', 'AJUSTES', 'TRASLADOS', 'COMPRAS', 'CXP', 'TASA', 'CONFIG', 'MIGRACION'].map(m => `<option>${m}</option>`).join('')}</select></label>
+      <label>Usuario<input id="auUsr"></label><button class="btn" id="auIr">Filtrar</button></div><div id="auRes"></div>`;
+  const cargar = async () => {
+    try {
+      const l = await conCarga(call('listarAuditoria', { modulo: $('#auMod').value, usuario: $('#auUsr').value.trim() }));
+      $('#auRes').innerHTML = !l.length ? '<div class="panel vacio">Sin registros.</div>' : `<div class="tabla-cont"><table><thead><tr><th>Fecha</th><th>Usuario</th><th>Tienda</th><th>Módulo</th><th>Acción</th><th>Referencia</th><th>Detalle</th></tr></thead><tbody>
+        ${l.map(r => `<tr><td style="white-space:nowrap">${esc(r.FECHA)}</td><td>${esc(r.USUARIO)}${r.NOMBRE ? `<div class="det">${esc(r.NOMBRE)}</div>` : ""}</td><td>${esc(r.SEDE)}</td><td>${esc(r.MODULO)}</td><td><b>${esc(r.ACCION)}</b></td><td class="mono">${esc(r.REFERENCIA)}</td><td class="det" style="max-width:420px;word-break:break-word">${esc(String(r.DETALLE).slice(0, 300))}</td></tr>`).join('')}</tbody></table></div>`;
+    } catch (e) { fallo(e); }
+  };
+  $('#auIr').onclick = cargar; cargar();
+}
+
+/* ─────────── Configuración ─────────── */
+async function vConfig(v, tab) {
+  tab = tab || 'usuarios';
+  let c;
+  try { c = await conCarga(call('getConfiguracion')); } catch (e) { return fallo(e); }
+  S.cfg = c;
+  v.innerHTML = `<div class="cabecera"><div><h2>Configuración</h2><small>Usuarios, roles, tiendas y parámetros se cambian aquí, sin programar</small></div></div>
+    <div class="tabs">${[['usuarios', 'Usuarios'], ['roles', 'Roles y permisos'], ['sedes', 'Tiendas'], ['bancos', 'Cuentas y puntos de venta'], ['parametros', 'Parámetros']].concat(esAdmin() ? [['arranque', 'Arranque 2027']] : [])
+      .map(t => `<button data-t="${t[0]}" class="${tab === t[0] ? 'activo' : ''}">${t[1]}</button>`).join('')}</div><div id="cfCont"></div>`;
+  $$('.tabs button', v).forEach(b => b.onclick = () => vConfig(v, b.dataset.t));
+  ({ usuarios: cfUsuarios, roles: cfRoles, sedes: cfSedes, bancos: cfBancos, parametros: cfParametros, arranque: cfArranque })[tab]();
+}
+function cfUsuarios() {
+  const c = S.cfg;
+  $('#cfCont').innerHTML = `<div style="text-align:right;margin-bottom:10px"><button class="btn primario" id="uNuevo">${ico('mas')} Nuevo usuario</button></div>
+    <div class="tabla-cont"><table><thead><tr><th>Usuario</th><th>Nombre</th><th>Rol</th><th>Tiendas</th><th>Ve otras tiendas</th><th>Productos</th><th>Estado</th><th>Último acceso</th><th></th></tr></thead><tbody>
+    ${c.usuarios.map((u, n) => `<tr><td class="mono">${esc(u.usuario)}</td><td>${esc(u.nombre)}</td><td>${esc(rolesTxt(u.rol))}</td><td>${esc(u.sedes)}</td><td>${u.verOtras ? 'Sí' : 'No'}</td><td class="det">${u.creaProductos || u.modificaProductos ? `crea ${u.creaProductos === 'NO' ? 'no' : u.creaProductos === 'SI' ? 'sí' : 'rol'} · modifica ${u.modificaProductos === 'NO' ? 'no' : u.modificaProductos === 'SI' ? 'sí' : 'rol'}` : 'según el rol'}</td>
+      <td><span class="est ${u.activo ? 'APROBADO' : 'ANULADO'}">${u.activo ? 'Activo' : 'Inactivo'}</span></td><td>${esc(u.ultimoAcceso)}</td><td><button class="btn chico" data-u="${n}">Editar</button></td></tr>`).join('')}</tbody></table></div>
+    <p class="nota" style="margin-top:10px">Cada persona debe tener su propio usuario (ej. <b>kelly.reyes</b>) para que la auditoría y el kárdex muestren quién hizo cada movimiento.</p>`;
+  $('#uNuevo').onclick = () => formUsuario(null);
+  $$('[data-u]').forEach(b => b.onclick = () => formUsuario(c.usuarios[b.dataset.u]));
+}
+const opcProd = v => [['', 'Según el rol'], ['SI', 'Sí'], ['NO', 'No']].map(o => `<option value="${o[0]}" ${(v || '') === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('');
+function formUsuario(u) {
+  const nuevo = !u; u = u || { activo: true, verOtras: true, sedes: '' };
+  const c = S.cfg;
+  const marcadas = u.sedes === '*' ? c.sedes.map(s => s.codigo) : String(u.sedes).split(',').map(s => s.trim());
+  abrirModal(`<h2>${nuevo ? 'Nuevo usuario' : 'Editar ' + esc(u.usuario)}</h2><form id="fU" class="grid2" style="margin-top:12px">
+    <label>Usuario (nombre propio)<input name="usuario" value="${esc(u.usuario)}" ${nuevo ? 'required' : 'readonly'} placeholder="NOMBRE.APELLIDO" style="text-transform:uppercase" autocapitalize="characters"></label>
+    <label>Nombre completo<input name="nombre" value="${esc(u.nombre)}" required></label>
+    <div style="grid-row:span 2"><small><b>Roles</b> · si marcas varios, se suman sus permisos</small><div class="permisos">${c.roles.map(r => `<label title="${esc(r.descripcion)}"><input type="checkbox" name="rolU" value="${esc(r.rol)}" ${String(u.rol || '').split(',').map(x => x.trim()).includes(r.rol) ? 'checked' : ''}> <b>${esc(NOMBRE_ROL[r.rol] || r.rol)}</b> <span class="det">${esc(r.descripcion)}</span></label>`).join('')}</div></div>
+    <label>${nuevo ? 'Clave temporal' : 'Restablecer clave (opcional)'}<input name="clave" type="password" minlength="6" ${nuevo ? 'required' : ''}></label>
+    <div><small><b>Tiendas a las que tiene acceso</b></small><div class="permisos">${c.sedes.map(s => `<label><input type="checkbox" name="sede" value="${esc(s.codigo)}" ${u.sedes === '*' || marcadas.includes(s.codigo) ? 'checked' : ''}> ${esc(s.codigo)} · ${esc(s.nombre)}</label>`).join('')}
+      <label><input type="checkbox" name="todas" ${u.sedes === '*' ? 'checked' : ''}> Todas (incluye futuras)</label></div></div>
+    <div><label style="flex-direction:row;gap:6px;align-items:center"><input type="checkbox" name="verOtras" ${u.verOtras ? 'checked' : ''}> Puede ver existencias de las otras tiendas</label>
+      <label style="flex-direction:row;gap:6px;align-items:center;margin-top:8px"><input type="checkbox" name="activo" ${u.activo ? 'checked' : ''}> Usuario activo</label></div>
+    <label>Crea productos<select name="creaProductos">${opcProd(u.creaProductos)}</select></label>
+    <label>Modifica productos (datos, precios y costos de los existentes)<select name="modificaProductos">${opcProd(u.modificaProductos)}</select></label>
+    <div style="grid-column:span 2;text-align:right"><button type="button" class="btn" data-cerrar>Cancelar</button> <button class="btn primario">Guardar</button></div></form>
+    <p class="nota">Al asignar o restablecer una clave, el usuario deberá cambiarla en su próximo ingreso.</p>`);
+  $('#fU').addEventListener('submit', async e => {
+    e.preventDefault();
+    const f = e.target;
+    const sedes = f.todas.checked ? '*' : $$('input[name=sede]:checked', f).map(i => i.value).join(',');
+    if (!sedes) return aviso('Asigna al menos una tienda.', 'error');
+    const roles = $$('input[name=rolU]:checked', f).map(i => i.value);
+    if (!roles.length) return aviso('Marca al menos un rol.', 'error');
+    try {
+      await conCarga(call('guardarUsuario', { usuario: f.usuario.value, nombre: f.nombre.value, roles, clave: f.clave.value, sedes, verOtras: f.verOtras.checked, activo: f.activo.checked,
+        creaProductos: f.creaProductos.value, modificaProductos: f.modificaProductos.value }, nuevo));
+      cerrarModal(); aviso('Usuario guardado.', 'ok'); vConfig($('#vista'), 'usuarios');
+    } catch (err) { fallo(err); }
+  });
+}
+function cfRoles() {
+  const c = S.cfg, P = c.permisosDisponibles;
+  $('#cfCont').innerHTML = c.roles.map(r => `<div class="panel"><form data-rol="${esc(r.rol)}"><div class="cabecera" style="margin-bottom:8px"><div><b>${esc(r.rol)}</b></div>
+      <label style="flex:1">Descripción<input name="descripcion" value="${esc(r.descripcion)}"></label>
+      <label style="max-width:170px" title="Descuento máximo sin pedir la clave de un supervisor">Tope de descuento %<input name="tope" type="number" min="0" max="100" step="0.5" value="${r.tope}" ${r.permisos === '*' ? 'disabled' : ''}></label><button class="btn primario">Guardar</button></div>
+      ${r.permisos === '*' ? '<p class="nota">Este rol tiene todos los permisos.</p>' : `<div class="permisos">${Object.keys(P).map(p => `<label><input type="checkbox" name="p" value="${p}" ${r.permisos.split(',').includes(p) ? 'checked' : ''}> ${esc(P[p])}</label>`).join('')}</div>`}</form></div>`).join('')
+    + `<div class="panel"><form data-rol=""><div class="fila-form"><label>Nuevo rol (MAYÚSCULAS)<input name="rol" placeholder="CAJERO"></label><label style="flex:2">Descripción<input name="descripcion"></label><button class="btn">Crear rol</button></div></form></div>`;
+  $$('#cfCont form').forEach(f => f.addEventListener('submit', async e => {
+    e.preventDefault();
+    const rol = f.dataset.rol || f.rol.value;
+    const actual = c.roles.find(r => r.rol === rol);
+    const permisos = actual && actual.permisos === '*' ? ['*'] : $$('input[name=p]:checked', f).map(i => i.value);
+    try { await conCarga(call('guardarRol', { rol, descripcion: f.descripcion.value, permisos, tope: actual && actual.permisos === '*' ? 100 : (f.tope ? f.tope.value : 0) })); aviso('Rol guardado. Aplica en el próximo ingreso de cada usuario.', 'ok'); vConfig($('#vista'), 'roles'); } catch (err) { fallo(err); }
+  }));
+}
+function cfSedes() {
+  const c = S.cfg;
+  const fila = s => `<form class="panel fila-form" data-sede="${esc(s.codigo || '')}">
+    <label style="flex:0 0 90px">Código<input name="codigo" value="${esc(s.codigo || '')}" ${s.codigo ? 'readonly' : ''}></label><label>Nombre<input name="nombre" value="${esc(s.nombre || '')}"></label>
+    <label>Razón social<input name="razon" value="${esc(s.razon || '')}"></label><label style="flex:0 0 140px">RIF<input name="rif" value="${esc(s.rif || '')}"></label>
+    <label style="flex:2">Dirección<input name="direccion" value="${esc(s.direccion || '')}"></label>
+    <label style="flex:0 0 140px" title="Las tiendas de una misma zona comparten la cuenta con cada proveedor">Zona<input name="zona" value="${esc(s.zona || '')}" list="lZonasCfg" style="text-transform:uppercase"></label>
+    <label style="flex:0 0 110px" title="Parte de los gastos compartidos de la zona que le toca a esta tienda">% de gastos<input name="pctGastos" type="number" min="0" max="100" step="1" value="${esc(s.pctGastos === undefined ? 100 : s.pctGastos)}"></label>
+    <label style="flex:0 0 70px">Orden<input name="orden" type="number" value="${esc(s.orden || 0)}"></label>
+    <label style="flex:0 0 80px">Activa<select name="activa"><option value="true">Sí</option><option value="false" ${s.activa === false ? 'selected' : ''}>No</option></select></label>
+    <button class="btn ${s.codigo ? '' : 'primario'}">${s.codigo ? 'Guardar' : 'Agregar tienda'}</button></form>`;
+  $('#cfCont').innerHTML = c.sedes.map(fila).join('') + fila({ activa: true, orden: c.sedes.length + 1 }) +
+    `<datalist id="lZonasCfg">${[...new Set(c.sedes.map(x => x.zona))].map(z => `<option>${esc(z)}</option>`).join('')}</datalist>` +
+    '<p class="nota">Cada tienda es una empresa independiente y un almacén propio. Las tiendas de una misma <b>zona</b> (Maracay: AV y SJ · Barquisimeto: BQ y BQO) comparten la cuenta con cada proveedor y los gastos compartidos, repartidos según el <b>% de gastos</b> de cada tienda (los de una zona deben sumar 100). Al agregar una tienda se crea su almacén automáticamente (con existencia 0). El almacén TRÁNSITO es del sistema y no se configura.</p>';
+  $$('#cfCont form').forEach(f => f.addEventListener('submit', async e => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(f).entries()); d.activa = d.activa === 'true';
+    try { await conCarga(call('guardarSede', d)); aviso('Tienda guardada.', 'ok'); S.ini = await call('refrescarInicial'); await refrescarExistencias(); vConfig($('#vista'), 'sedes'); } catch (err) { fallo(err); }
+  }));
+}
+function cfBancos() {
+  const c = S.cfg;
+  const zonas = [...new Set(c.sedes.map(x => x.zona))];
+  const cta = x => `<form class="panel fila-form" data-tipo="cuenta" data-id="${x.id || ''}">
+    <label style="flex:0 0 150px">Nombre corto<input name="alias" value="${esc(x.alias || '')}" placeholder="Ej. BANESCO J" style="text-transform:uppercase"></label>
+    <label style="flex:0 0 130px">Tipo<select name="tipo">${Object.entries({ BANCO: 'Banco', ZELLE: 'Zelle', EFECTIVO: 'Efectivo', CRIPTO: 'Cripto (USDT / Binance)', OTRO: 'Otro' }).map(([k, t]) => `<option value="${k}" ${k === (x.tipo || 'BANCO') ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    <label>Banco<input name="banco" value="${esc(x.banco || '')}" list="lBancosCfg"></label><label style="flex:2">Número de cuenta / correo<input name="numero" value="${esc(x.numero || '')}"></label>
+    <label style="flex:2">Titular<input name="titular" value="${esc(x.titular || '')}"></label>
+    <label style="flex:0 0 90px">Moneda<select name="moneda"><option value="BS">Bs</option><option value="USD" ${x.moneda === 'USD' ? 'selected' : ''}>$</option></select></label>
+    <label style="flex:0 0 140px">Zona<select name="zona"><option value="">Todas</option>${zonas.map(z => `<option ${z === x.zona ? 'selected' : ''}>${esc(z)}</option>`).join('')}</select></label>
+    <label style="flex:0 0 80px">Activa<select name="activa"><option value="true">Sí</option><option value="false" ${x.activa === false ? 'selected' : ''}>No</option></select></label>
+    <div style="flex:1 1 100%;display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end">
+      <div><small class="det">Recibe los cobros de clientes por</small><div style="display:flex;gap:10px;flex-wrap:wrap">${Object.entries({ ZELLE: 'Zelle', USDT: 'USDT', PAGO_MOVIL: 'Pago móvil', TRANSFERENCIA: 'Transferencia' })
+        .map(([k, t]) => `<label style="flex-direction:row;align-items:center;gap:4px"><input type="checkbox" name="recibe" value="${k}" ${(x.recibe || []).includes(k) ? 'checked' : ''}> ${t}</label>`).join('')}</div></div>
+      <label style="flex:0 0 150px">Saldo inicial<input name="saldoInicial" type="number" step="0.01" value="${esc(x.saldoInicial || '')}"></label>
+      <label style="flex:0 0 160px">al inicio del día<input name="fechaSaldo" type="date" value="${esc(x.fechaSaldo || '')}"></label></div>
+    <button class="btn ${x.id ? '' : 'primario'}">${x.id ? 'Guardar' : 'Agregar cuenta'}</button></form>`;
+  const pto = x => `<form class="panel fila-form" data-tipo="punto" data-id="${x.id || ''}">
+    <label>Terminal<input name="terminal" value="${esc(x.terminal || '')}" required style="text-transform:uppercase"></label>
+    <label style="flex:0 0 150px">Tienda<select name="sede">${c.sedes.map(s => `<option value="${esc(s.codigo)}" ${s.codigo === x.sede ? 'selected' : ''}>${esc(s.codigo)}</option>`).join('')}</select></label>
+    <label style="flex:2">Cuenta donde abona<select name="cuentaId"><option value="">— Sin asignar —</option>${c.cuentasBanco.filter(k => k.tipo === 'BANCO').map(k => `<option value="${k.id}" ${k.id === x.cuentaId ? 'selected' : ''}>${esc(k.nombre)}</option>`).join('')}</select></label>
+    <label style="flex:2">Descripción<input name="descripcion" value="${esc(x.descripcion || '')}" placeholder="Ej. caja 1"></label>
+    <label style="flex:0 0 110px">Comisión %<input name="comisionPct" type="number" min="0" max="20" step="0.01" value="${x.comisionPct || ''}" placeholder="Ej. 1,5"></label>
+    <label style="flex:0 0 90px">Activo<select name="activo"><option value="true">Sí</option><option value="false" ${x.activo === false ? 'selected' : ''}>No</option></select></label>
+    <button class="btn ${x.id ? '' : 'primario'}">${x.id ? 'Guardar' : 'Agregar punto'}</button></form>`;
+  $('#cfCont').innerHTML = `<h3>Cuentas de la empresa</h3><p class="nota" style="margin-top:0">Bancos, Zelle, efectivo, USDT u otras (ej. INTERCAMBIO). Son las cuentas de donde salen los pagos a proveedores.
+      Marca qué cobros de clientes recibe cada cuenta en su zona (para su saldo en Bancos) y su saldo inicial: el saldo que tenía al inicio de ese día según el banco.</p>${c.cuentasBanco.map(cta).join('')}${cta({ activa: true })}
+    <datalist id="lBancosCfg">${BANCOS.map(b => `<option>${b}</option>`).join('')}</datalist>
+    <h3 style="margin-top:18px">Puntos de venta</h3>${c.puntosVenta.map(pto).join('')}${pto({ activo: true, sede: S.sede })}
+    <p class="nota">Cada punto de venta pertenece a una tienda y abona en una cuenta. Al cobrar con punto, el cajero elige el terminal; lo cobrado queda pendiente hasta liquidar el lote en Bancos.
+      La comisión % es la que cobra el banco por ese punto: si un abono no coincide, el lote queda «con diferencia».</p>`;
+  $$('#cfCont form').forEach(f => f.addEventListener('submit', async e => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(f).entries());
+    if (f.dataset.tipo === 'cuenta') d.recibe = new FormData(f).getAll('recibe');
+    d.id = Number(f.dataset.id) || 0;
+    try {
+      if (f.dataset.tipo === 'cuenta') { d.activa = d.activa === 'true'; await conCarga(call('guardarCuentaBanco', d)); }
+      else { d.activo = d.activo === 'true'; d.cuentaId = Number(d.cuentaId) || 0; d.comisionPct = Number(d.comisionPct) || 0; await conCarga(call('guardarPuntoVenta', d)); }
+      aviso('Guardado.', 'ok'); S.ini = await call('refrescarInicial'); vConfig($('#vista'), 'bancos');
+    } catch (err) { fallo(err); }
+  }));
+}
+function cfParametros() {
+  $('#cfCont').innerHTML = S.cfg.parametros.map(p => `<form class="panel fila-form" data-k="${esc(p.clave)}"><label style="flex:0 0 260px">${esc(p.clave)}<small style="font-weight:400">${esc(p.descripcion)}</small></label>
+    <label style="flex:1">Valor<input name="v" value="${esc(p.valor)}"></label><button class="btn">Guardar</button></form>`).join('');
+  $$('#cfCont form').forEach(f => f.addEventListener('submit', async e => {
+    e.preventDefault();
+    try { await conCarga(call('guardarParametro', f.dataset.k, f.v.value)); aviso('Parámetro guardado.', 'ok'); S.ini = await call('refrescarInicial'); } catch (err) { fallo(err); }
+  }));
+}
+/* ─────────── Arranque 2027: cargas iniciales y vaciado ─────────── */
+const ARR_RES_TXT = { nuevos: 'Nuevos', actualizados: 'Se actualizan', articulosNuevos: 'Artículos nuevos', categorias: 'Categorías', registros: 'Artículos por tienda',
+  unidades: 'Unidades', documentos: 'Documentos', clientes: 'Clientes', proveedores: 'Proveedores', total: 'Total $' };
+async function cfArranque() {
+  const st = S.arr = S.arr || { tipo: 'ARTICULOS', csv: '', archivo: '', an: null };
+  if (!S.arrPl) { try { S.arrPl = await conCarga(call('plantillasArranque')); } catch (e) { return fallo(e); } }
+  const pl = S.arrPl, p = pl.find(x => x.tipo === st.tipo) || pl[0];
+  $('#cfCont').innerHTML = `<div class="panel"><h3>Arranque con la información vigente</h3>
+      <p class="nota">Orden recomendado: <b>1</b> vaciar los movimientos de prueba, <b>2</b> artículos, <b>3</b> existencia contada el 31/12, <b>4</b> clientes, <b>5</b> deudas de clientes, <b>6</b> deudas con proveedores. Los saldos de bancos se ponen en «Cuentas y puntos de venta» (saldo inicial y fecha). En Excel usa <b>Archivo → Guardar como → CSV</b>. Cada archivo se analiza primero; nada se guarda hasta que confirmes.</p>
+      <div class="fila-form"><label>Carga<select id="arT">${pl.map(x => `<option value="${x.tipo}" ${x.tipo === p.tipo ? 'selected' : ''}>${x.orden + 1}. ${esc(x.nombre)}</option>`).join('')}</select></label>
+        <button class="btn" id="arPl">Descargar plantilla</button>
+        <label style="flex:2">Archivo CSV<input type="file" id="arF" accept=".csv,.txt"></label>
+        <button class="btn primario" id="arAn">Analizar</button></div>
+      <p class="det">${esc(p.ayuda)}<br>Columnas: ${p.columnas.map(c => p.obligatorias.includes(c) ? `<b>${esc(c)}</b>` : esc(c)).join(' · ')} (en negrita, obligatorias)${st.archivo ? `<br>Archivo: ${esc(st.archivo)}` : ''}</p></div>
+    <div id="arRes"></div>
+    <div class="panel"><h3>Vaciar los movimientos de prueba</h3>
+      <p class="nota peligro">Borra ventas, cobros, cajas, compras, cuentas por pagar, traslados, ajustes, gastos, préstamos, deliveries y el kárdex, y deja la existencia en 0. Conserva usuarios, roles, tiendas, parámetros, tasas, proveedores, cuentas y métodos de pago. Antes guarda una copia completa del libro en tu Google Drive.</p>
+      <div class="fila-form"><label class="chk" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="vaCat" style="width:auto"> Borrar también los artículos</label><label class="chk" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="vaCli" style="width:auto"> Borrar también los clientes</label>
+        <button class="btn" id="vaVer">Ver qué se borra</button></div><div id="vaRes"></div></div>`;
+  $('#arT').onchange = () => { Object.assign(st, { tipo: $('#arT').value, csv: '', archivo: '', an: null }); cfArranque(); };
+  $('#arPl').onclick = () => csvDescargar('plantilla_' + p.tipo.toLowerCase(), [p.columnas, p.ejemplo]);
+  $('#arF').onchange = () => {
+    const fl = $('#arF').files[0]; if (!fl) return;
+    const rd = new FileReader();
+    rd.onload = () => { st.csv = rd.result; st.archivo = fl.name; st.an = null; pintar(); };
+    rd.readAsText(fl, 'utf-8');
+  };
+  const analizar = async () => {
+    if (!st.csv) return aviso('Elige el archivo CSV.', 'error');
+    try { st.an = await conCarga(call('analizarArranque', { tipo: st.tipo, csv: st.csv })); pintar(); } catch (e) { fallo(e); }
+  };
+  $('#arAn').onclick = analizar;
+  const lista = (t, xs, total) => `<div class="panel" style="flex:1;min-width:300px"><h3>${t} (${total})</h3><div class="lista-simple" style="max-height:280px;overflow:auto">${xs.map(x => `<div><div style="flex:1">${x.linea ? `<b>Fila ${x.linea}</b> · ` : ''}${esc(x.motivo)}</div></div>`).join('') || '<p class="det">Nada.</p>'}${total > xs.length ? `<p class="det">… y ${total - xs.length} más.</p>` : ''}</div></div>`;
+  const pintar = () => {
+    const a = st.an; if (!a) { $('#arRes').innerHTML = ''; return; }
+    const r = a.resumen, kp = Object.keys(ARR_RES_TXT).filter(k => r[k] !== undefined);
+    const rep = ['porSede', 'porZona'].filter(k => r[k]).map(k => Object.entries(r[k]).map(([s, m]) => `${esc(s)}: ${k === 'porSede' && st.tipo === 'EXISTENCIA' ? m : '$ ' + usd(m)}`).join(' · ')).join('');
+    $('#arRes').innerHTML = `<div class="kpis"><div class="kpi"><div class="t">Filas</div><b>${a.filas}</b><div class="var">${esc(a.nombre)}</div></div>
+        ${kp.map(k => `<div class="kpi"><div class="t">${ARR_RES_TXT[k]}</div><b>${k === 'total' ? usd(r[k]) : r[k]}</b></div>`).join('')}
+        <div class="kpi ${a.totalErrores ? 'rojo' : ''}"><div class="t">Errores</div><b>${a.totalErrores}</b><div class="var">${a.totalErrores ? 'corrígelos en el archivo' : 'listo para cargar'}</div></div>
+        <div class="kpi ${a.totalAvisos ? 'ambar' : ''}"><div class="t">Avisos</div><b>${a.totalAvisos}</b><div class="var">no impiden la carga</div></div></div>
+      ${rep ? `<p class="det">${rep}</p>` : ''}
+      <div style="display:flex;gap:16px;flex-wrap:wrap">${lista('Errores', a.errores, a.totalErrores)}${lista('Avisos', a.avisos, a.totalAvisos)}</div>
+      <div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn" id="arRe">Volver a analizar</button>
+        <button class="btn primario grande" id="arOk" ${a.totalErrores ? 'disabled' : ''}>${ico('check')} Cargar ${esc(a.nombre.toLowerCase())}</button></div>`;
+    $('#arRe').onclick = analizar;
+    $('#arOk').onclick = async () => {
+      if (!confirm(`¿Cargar ${a.filas} filas de ${a.nombre.toLowerCase()}?`)) return;
+      try {
+        const x = await conCarga(call('analizarArranque', { tipo: st.tipo, csv: st.csv, confirmar: true }));
+        const q = x.resumen;
+        aviso(`${x.nombre}: ${q.creados !== undefined ? q.creados + ' creados' : ''}${q.actualizados ? ' · ' + q.actualizados + ' actualizados' : ''}${q.movimientos !== undefined ? q.movimientos + ' cambios de existencia' : ''}.`, 'ok');
+        const i = pl.findIndex(y => y.tipo === st.tipo);
+        S.arr = { tipo: (pl[i + 1] || pl[i]).tipo, csv: '', archivo: '', an: null };
+        cfArranque();
+      } catch (e) { fallo(e); }
+    };
+  };
+  pintar();
+  const opc = () => ({ catalogo: $('#vaCat').checked, clientes: $('#vaCli').checked });
+  $('#vaVer').onclick = async () => {
+    let r; try { r = await conCarga(call('resumenVaciado', opc())); } catch (e) { return fallo(e); }
+    const tot = r.borrar.reduce((s, x) => s + x.filas, 0);
+    $('#vaRes').innerHTML = `<div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:10px">
+        <div class="panel" style="flex:1;min-width:260px"><h3>Se borran (${tot} filas)</h3><div class="lista-simple" style="max-height:240px;overflow:auto">${r.borrar.map(x => `<div><div style="flex:1">${esc(x.tabla)}</div><b>${x.filas}</b></div>`).join('') || '<p class="det">No hay movimientos.</p>'}</div></div>
+        <div class="panel" style="flex:1;min-width:260px"><h3>Se conservan</h3><div class="lista-simple" style="max-height:240px;overflow:auto">${r.conservar.map(x => `<div><div style="flex:1">${esc(x.tabla)}</div><span class="det">${x.filas}</span></div>`).join('')}</div>
+          ${r.existenciaACero ? '<p class="det">La existencia de los artículos queda en 0.</p>' : ''}</div></div>
+      <div class="fila-form"><label style="flex:1">Para confirmar escribe <b>${r.frase}</b><input id="vaFr" autocomplete="off"></label>
+        <button class="btn rojo" id="vaOk">Guardar copia y vaciar</button></div>`;
+    $('#vaOk').onclick = async () => {
+      if ($('#vaFr').value.trim().toUpperCase() !== r.frase) return aviso('Escribe ' + r.frase + ' para confirmar.', 'error');
+      if (!confirm('¿Vaciar los movimientos? Se guarda una copia del libro antes.')) return;
+      try {
+        const x = await conCarga(call('vaciarMovimientos', Object.assign({ confirmacion: $('#vaFr').value }, opc())));
+        $('#vaRes').innerHTML = `<p class="nota">Listo: ${x.filas} filas borradas en ${x.tablas} tablas y ${x.correlativos} correlativos reiniciados. Copia guardada: ${/^https?:/.test(x.respaldo) ? `<a href="${esc(x.respaldo)}" target="_blank" rel="noopener">${esc(x.respaldoNombre)}</a>` : `<b>${esc(x.respaldo)}</b>`}</p>`;
+        aviso('Movimientos vaciados.', 'ok');
+        S.ini = await call('refrescarInicial');
+      } catch (e) { fallo(e); }
+    };
+  };
+}
+</script>

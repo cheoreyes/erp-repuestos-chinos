@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><title>Arquitectura ERP Repuestos Chinos con Supabase</title>
+<style>
+  html, body { margin: 0; background: #fff; }
+  svg { display: block; font-family: "Segoe UI", Arial, sans-serif; }
+  .t1 { font-size: 34px; font-weight: 700; fill: #14213d; }
+  .t2 { font-size: 18px; fill: #5b6475; }
+  .h { font-size: 21px; font-weight: 700; fill: #14213d; }
+  .hb { font-size: 21px; font-weight: 700; }
+  .p { font-size: 15.5px; fill: #2c3443; }
+  .s { font-size: 14px; fill: #5b6475; }
+  .et { font-size: 14.5px; font-weight: 600; }
+  .n { font-size: 15px; font-weight: 700; fill: #fff; }
+</style></head><body>
+<svg width="1600" height="1000" viewBox="0 0 1600 1000" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="fv" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1a7f5a"/></marker>
+    <marker id="fa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3b6fd8"/></marker>
+    <marker id="fg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6b7280"/></marker>
+    <filter id="sombra" x="-5%" y="-5%" width="110%" height="115%"><feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#14213d" flood-opacity="0.10"/></filter>
+  </defs>
+
+  <!-- Título -->
+  <text x="40" y="62" class="t1">ERP Repuestos Chinos · arquitectura con Supabase</text>
+  <text x="40" y="94" class="t2">Cómo viaja la información desde la tienda hasta la base de datos</text>
+
+  <!-- 1. Tiendas -->
+  <g filter="url(#sombra)"><rect x="40" y="140" width="360" height="560" rx="18" fill="#f4f6fb" stroke="#d5dbe8"/></g>
+  <circle cx="72" cy="176" r="15" fill="#14213d"/><text x="72" y="181" text-anchor="middle" class="n">1</text>
+  <text x="98" y="183" class="h">Las 4 tiendas</text>
+  <g class="p">
+    <rect x="64" y="206" width="150" height="54" rx="10" fill="#fff" stroke="#d5dbe8"/><text x="139" y="229" text-anchor="middle" font-weight="700">AV</text><text x="139" y="248" text-anchor="middle" class="s">Aviadores</text>
+    <rect x="226" y="206" width="150" height="54" rx="10" fill="#fff" stroke="#d5dbe8"/><text x="301" y="229" text-anchor="middle" font-weight="700">SJ</text><text x="301" y="248" text-anchor="middle" class="s">San Jacinto</text>
+    <rect x="64" y="270" width="150" height="54" rx="10" fill="#fff" stroke="#d5dbe8"/><text x="139" y="293" text-anchor="middle" font-weight="700">BQ</text><text x="139" y="312" text-anchor="middle" class="s">Barquisimeto Este</text>
+    <rect x="226" y="270" width="150" height="54" rx="10" fill="#fff" stroke="#d5dbe8"/><text x="301" y="293" text-anchor="middle" font-weight="700">BQO</text><text x="301" y="312" text-anchor="middle" class="s">Barquisimeto Oeste</text>
+  </g>
+  <text x="64" y="362" class="p" font-weight="700">Quién lo usa</text>
+  <text x="64" y="388" class="p">Vendedor · Asistente · Almacén</text>
+  <text x="64" y="412" class="p">Gerente · Administración · Auditor</text>
+  <rect x="64" y="440" width="312" height="236" rx="12" fill="#fff" stroke="#d5dbe8"/>
+  <rect x="84" y="460" width="272" height="128" rx="8" fill="#e9eef8" stroke="#c4cde0"/>
+  <rect x="84" y="460" width="272" height="22" rx="8" fill="#c4cde0"/>
+  <circle cx="98" cy="471" r="4" fill="#fff"/><circle cx="112" cy="471" r="4" fill="#fff"/><circle cx="126" cy="471" r="4" fill="#fff"/>
+  <text x="220" y="530" text-anchor="middle" class="p" font-weight="700">Pantalla del ERP</text>
+  <text x="220" y="554" text-anchor="middle" class="s">en el navegador (PC o teléfono)</text>
+  <text x="84" y="616" class="s">Ventas, caja, compras, inventario,</text>
+  <text x="84" y="636" class="s">bancos y reportes. Igual que hoy:</text>
+  <text x="84" y="656" class="s">misma dirección y mismas pantallas.</text>
+
+  <!-- 2. Google -->
+  <g filter="url(#sombra)"><rect x="520" y="140" width="400" height="300" rx="18" fill="#eef3fe" stroke="#c7d6f7"/></g>
+  <circle cx="552" cy="176" r="15" fill="#3b6fd8"/><text x="552" y="181" text-anchor="middle" class="n">2</text>
+  <text x="578" y="183" class="hb" fill="#24408f">Google (Apps Script)</text>
+  <text x="550" y="216" class="s">Solo lo que necesita Google Drive</text>
+  <rect x="546" y="236" width="348" height="54" rx="10" fill="#fff" stroke="#c7d6f7"/>
+  <text x="564" y="259" class="p" font-weight="700">Dirección web de siempre</text><text x="564" y="279" class="s">Entrega la pantalla al abrir el sistema</text>
+  <rect x="546" y="300" width="348" height="54" rx="10" fill="#fff" stroke="#c7d6f7"/>
+  <text x="564" y="323" class="p" font-weight="700">PDF para WhatsApp</text><text x="564" y="343" class="s">Se guarda en Drive · papelera a los 30 días</text>
+  <rect x="546" y="364" width="348" height="54" rx="10" fill="#fff" stroke="#c7d6f7"/>
+  <text x="564" y="387" class="p" font-weight="700">Lectura de facturas</text><text x="564" y="407" class="s">De foto o PDF del proveedor a la compra</text>
+
+  <!-- 3. Supabase -->
+  <g filter="url(#sombra)"><rect x="1040" y="140" width="520" height="620" rx="18" fill="#ecf7f1" stroke="#bfe3cf"/></g>
+  <circle cx="1072" cy="176" r="15" fill="#1a7f5a"/><text x="1072" y="181" text-anchor="middle" class="n">3</text>
+  <text x="1098" y="183" class="hb" fill="#14563d">Supabase</text>
+  <text x="1070" y="216" class="s">Servidor y base de datos en la nube (EE. UU., Virginia)</text>
+
+  <rect x="1066" y="236" width="468" height="196" rx="12" fill="#fff" stroke="#bfe3cf"/>
+  <text x="1086" y="266" class="p" font-weight="700">Servidor del ERP</text>
+  <text x="1086" y="292" class="p">Las mismas reglas del negocio de hoy:</text>
+  <text x="1086" y="314" class="s">ventas y cobros, caja, devoluciones, compras,</text>
+  <text x="1086" y="334" class="s">pedidos, inventario, cuentas por pagar, bancos,</text>
+  <text x="1086" y="354" class="s">conciliación, gastos y reportes.</text>
+  <text x="1086" y="384" class="p">Revisa usuario, rol y permisos</text>
+  <text x="1086" y="404" class="p">en cada operación.</text>
+
+  <line x1="1300" y1="434" x2="1300" y2="470" stroke="#1a7f5a" stroke-width="3" marker-start="url(#fv)" marker-end="url(#fv)"/>
+  <text x="1312" y="458" class="s">lee y guarda</text>
+
+  <rect x="1066" y="474" width="468" height="150" rx="12" fill="#fff" stroke="#bfe3cf"/>
+  <ellipse cx="1110" cy="510" rx="24" ry="8" fill="#1a7f5a"/><rect x="1086" y="510" width="48" height="36" fill="#1a7f5a"/><ellipse cx="1110" cy="546" rx="24" ry="8" fill="#14563d"/>
+  <text x="1150" y="506" class="p" font-weight="700">Base de datos (PostgreSQL)</text>
+  <text x="1150" y="530" class="s">65 tablas: catálogo, existencias, ventas,</text>
+  <text x="1150" y="550" class="s">caja, compras, bancos, usuarios…</text>
+  <text x="1086" y="584" class="s">No se publica en internet: solo entra el servidor.</text>
+  <text x="1086" y="606" class="s">Hoy pesa 12 MB con 12.202 ítems · plan Pro: 8 GB.</text>
+
+  <rect x="1066" y="638" width="226" height="98" rx="12" fill="#fff" stroke="#bfe3cf"/>
+  <text x="1084" y="664" class="p" font-weight="700">Tarea de las 7:00</text>
+  <text x="1084" y="686" class="s">Carga la tasa BCV</text>
+  <text x="1084" y="706" class="s">automática cada día</text>
+  <rect x="1308" y="638" width="226" height="98" rx="12" fill="#fff" stroke="#bfe3cf"/>
+  <text x="1326" y="664" class="p" font-weight="700">Respaldos</text>
+  <text x="1326" y="686" class="s">Copia completa antes</text>
+  <text x="1326" y="706" class="s">del vaciado del Arranque</text>
+
+  <!-- Servicios externos -->
+  <g filter="url(#sombra)"><rect x="520" y="560" width="400" height="200" rx="18" fill="#f6f6f4" stroke="#dcdcd6"/></g>
+  <text x="546" y="598" class="h">Servicios externos</text>
+  <rect x="546" y="618" width="348" height="54" rx="10" fill="#fff" stroke="#dcdcd6"/>
+  <text x="564" y="641" class="p" font-weight="700">Servicio de tasa BCV</text><text x="564" y="661" class="s">Fuente de la tasa oficial del día</text>
+  <rect x="546" y="682" width="348" height="54" rx="10" fill="#fff" stroke="#dcdcd6"/>
+  <text x="564" y="705" class="p" font-weight="700">WhatsApp del cliente o proveedor</text><text x="564" y="725" class="s">Recibe el mensaje con el enlace al PDF</text>
+
+  <!-- Flechas -->
+  <!-- A: pantalla ↔ servidor (principal) -->
+  <path d="M 380 500 L 990 500 Q 1010 500 1022 484 L 1062 420" fill="none" stroke="#1a7f5a" stroke-width="5" stroke-linejoin="round" marker-start="url(#fv)" marker-end="url(#fv)"/>
+  <rect x="600" y="472" width="300" height="56" rx="10" fill="#fff" stroke="#1a7f5a"/>
+  <text x="750" y="495" text-anchor="middle" class="et" fill="#14563d">Todo lo que se lee y se guarda</text>
+  <text x="750" y="516" text-anchor="middle" class="s">0,02 a 0,5 s por operación</text>
+  <!-- B: tienda → Google -->
+  <path d="M 400 262 L 518 262" fill="none" stroke="#3b6fd8" stroke-width="3" marker-end="url(#fa)"/>
+  <text x="408" y="250" class="s">abre la página</text>
+  <!-- C: Google → Supabase (sesión) -->
+  <path d="M 920 330 L 1064 300" fill="none" stroke="#3b6fd8" stroke-width="2.5" stroke-dasharray="7 6" marker-end="url(#fa)"/>
+  <text x="936" y="296" class="s">valida la</text><text x="936" y="314" class="s">sesión</text>
+  <!-- D: Google → WhatsApp -->
+  <path d="M 544 327 H 470 V 709 H 542" fill="none" stroke="#6b7280" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#fg)"/>
+  <text x="462" y="610" text-anchor="end" class="s">enlace</text><text x="462" y="628" text-anchor="end" class="s">al PDF</text>
+  <!-- E: tarea 7:00 → servicio BCV -->
+  <path d="M 1064 690 C 1000 690, 980 650, 896 645" fill="none" stroke="#6b7280" stroke-width="2.5" marker-end="url(#fg)"/>
+  <text x="936" y="630" class="s">consulta la tasa</text>
+
+  <!-- Claves -->
+  <g filter="url(#sombra)"><rect x="40" y="800" width="1520" height="160" rx="18" fill="#14213d"/></g>
+  <text x="72" y="842" font-size="20" font-weight="700" fill="#fff">Velocidad</text>
+  <text x="72" y="870" font-size="15.5" fill="#cfd6e6">Cada operación tarda de 0,02 a 0,5 s en el</text>
+  <text x="72" y="892" font-size="15.5" fill="#cfd6e6">servidor (en Sheets eran varios segundos). Al</text>
+  <text x="72" y="914" font-size="15.5" fill="#cfd6e6">encender, el catálogo se lee de una sola vez.</text>
+  <text x="560" y="842" font-size="20" font-weight="700" fill="#fff">Seguridad</text>
+  <text x="560" y="870" font-size="15.5" fill="#cfd6e6">Cada quien entra con su usuario y clave (cifrada).</text>
+  <text x="560" y="892" font-size="15.5" fill="#cfd6e6">Los permisos se revisan en el servidor en cada</text>
+  <text x="560" y="914" font-size="15.5" fill="#cfd6e6">operación. Auditoría de cambios, como hoy.</text>
+  <text x="1060" y="842" font-size="20" font-weight="700" fill="#fff">Capacidad y continuidad</text>
+  <text x="1060" y="870" font-size="15.5" fill="#cfd6e6">Sin el límite de 10 millones de celdas de</text>
+  <text x="1060" y="892" font-size="15.5" fill="#cfd6e6">Sheets. Proyecto de pruebas separado del</text>
+  <text x="1060" y="914" font-size="15.5" fill="#cfd6e6">de producción. Respaldos antes de vaciar.</text>
+</svg>
+</body></html>

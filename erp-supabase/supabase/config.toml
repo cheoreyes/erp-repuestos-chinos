@@ -1,0 +1,6 @@
+# Configuración mínima para publicar la función con la CLI de Supabase.
+project_id = "mpmuukivziyovqqfqxmz"
+
+[functions.erp]
+# La pantalla entra con el usuario y la clave del ERP (como hoy), no con la sesión de Supabase.
+verify_jwt = false

@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Piloto Supabase · ERP Repuestos Chinos</title>
+<style>
+:root{
+  --fondo:#f1f4f9; --panel:#fff; --panel-2:#f7f9fc; --texto:#18212f; --suave:#667085; --tenue:#98a2b3; --borde:#e3e8ef;
+  --primario:#1e3a5f; --primario-2:#2b5283; --primario-suave:#e9eff8; --primario-borde:#c9d7ea; --marca:#c8102e;
+  --verde:#15803d; --verde-suave:#e7f6ec; --ambar:#b45309; --ambar-suave:#fdf3e2; --rojo:#c0262d; --rojo-suave:#fdecec;
+  --sombra:0 1px 2px rgba(16,24,40,.04),0 4px 14px rgba(16,24,40,.05); --r:14px; --r-ch:10px;
+  --fuente:Inter,"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif; --mono:ui-monospace,"Cascadia Mono",Consolas,monospace;
+}
+*{box-sizing:border-box} html,body{margin:0;height:100%}
+body{font:14px/1.5 var(--fuente);background:var(--fondo);color:var(--texto);-webkit-font-smoothing:antialiased}
+.oculto{display:none!important}
+button,input,select{font:inherit;color:inherit}
+input,select{background:var(--panel);border:1px solid var(--borde);border-radius:var(--r-ch);padding:8px 11px;min-width:0}
+input:focus,select:focus{outline:none;border-color:var(--primario-2);box-shadow:0 0 0 3px rgba(43,82,131,.18)}
+label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--suave);font-weight:600}
+label input,label select{font-weight:400;font-size:14px;color:var(--texto)}
+h2{font-size:20px;margin:0 0 2px} h3{font-size:15px;margin:0 0 8px}
+.sub{color:var(--suave);font-size:12.5px}
+.btn{border:1px solid var(--borde);background:var(--panel);border-radius:var(--r-ch);padding:8px 14px;font-weight:600;cursor:pointer}
+.btn:hover{border-color:var(--primario-borde);background:var(--primario-suave)}
+.btn.pri{background:var(--primario);border-color:var(--primario);color:#fff} .btn.pri:hover{background:var(--primario-2)}
+.btn.peq{padding:4px 9px;font-size:12.5px}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.mono{font-family:var(--mono);font-size:12.5px}
+/* Entrada */
+#entrada{min-height:100%;display:grid;place-items:center;padding:24px}
+.tarjeta{background:var(--panel);border:1px solid var(--borde);border-radius:var(--r);box-shadow:var(--sombra);padding:22px}
+#entrada .tarjeta{width:min(380px,100%);display:grid;gap:14px}
+.marca{font-weight:800;color:var(--primario);letter-spacing:-.01em} .marca b{color:var(--marca)}
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:600;background:var(--primario-suave);color:var(--primario);border:1px solid var(--primario-borde)}
+.chip.ok{background:var(--verde-suave);color:var(--verde);border-color:#bfe5cb} .chip.mal{background:var(--rojo-suave);color:var(--rojo);border-color:#f3c5c7}
+.chip.aviso{background:var(--ambar-suave);color:var(--ambar);border-color:#f2d9ad}
+/* Barra */
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:10px 18px;background:var(--panel);border-bottom:1px solid var(--borde);position:sticky;top:0;z-index:5}
+header .esp{flex:1}
+nav{display:flex;gap:4px} nav button{border:0;background:none;padding:7px 12px;border-radius:var(--r-ch);font-weight:600;color:var(--suave);cursor:pointer}
+nav button.activo{background:var(--primario-suave);color:var(--primario)}
+main{padding:16px 18px;max-width:1500px;margin:0 auto}
+/* Vender */
+.vender{display:grid;grid-template-columns:minmax(0,1fr) 420px;gap:16px;align-items:start}
+@media (max-width:1100px){.vender{grid-template-columns:1fr}}
+.busca{display:flex;gap:8px;margin-bottom:10px} .busca input{flex:1;font-size:15px;padding:10px 13px}
+table{width:100%;border-collapse:collapse} th{font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--suave);text-align:left;padding:7px 8px;border-bottom:1px solid var(--borde);background:var(--panel-2);position:sticky;top:0}
+td{padding:7px 8px;border-bottom:1px solid var(--borde);vertical-align:top}
+.res{max-height:calc(100vh - 230px);overflow:auto;border:1px solid var(--borde);border-radius:var(--r-ch);background:var(--panel)}
+.res tbody tr{cursor:pointer} .res tbody tr:hover{background:var(--primario-suave)}
+.ex{display:inline-block;min-width:26px;text-align:center;border-radius:6px;padding:0 4px;font-size:12px;font-weight:700;background:var(--panel-2);color:var(--tenue)}
+.ex.hay{background:var(--verde-suave);color:var(--verde)} .ex.mia{outline:1px solid var(--verde)}
+.desc{font-weight:600} .apl{color:var(--suave);font-size:12.5px}
+.nota{display:grid;gap:12px;position:sticky;top:70px}
+.lineas td{padding:6px 4px} .lineas input{width:64px;padding:5px 6px;text-align:right}
+.lineas input.precio{width:80px}
+.totales{display:grid;grid-template-columns:1fr auto;gap:2px 12px;font-size:14px} .totales .grande{font-size:20px;font-weight:800;color:var(--primario)}
+.seg{display:inline-flex;border:1px solid var(--borde);border-radius:var(--r-ch);overflow:hidden} .seg button{border:0;background:var(--panel);padding:6px 12px;font-weight:600;cursor:pointer}
+.seg button.activo{background:var(--primario);color:#fff}
+.pagos{display:grid;gap:6px} .pago{display:grid;grid-template-columns:1.3fr 1fr .9fr auto;gap:6px}
+.fila{display:flex;gap:8px;align-items:end;flex-wrap:wrap}
+.vacio{padding:26px;text-align:center;color:var(--tenue)}
+/* Caja y reportes */
+.rejilla{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:14px}
+.cifra .v{font-size:22px;font-weight:800;color:var(--primario)} .cifra .t{font-size:12px;color:var(--suave);font-weight:600}
+.dos{display:grid;grid-template-columns:1fr 1fr;gap:16px} @media (max-width:900px){.dos{grid-template-columns:1fr}}
+.dif0{color:var(--verde);font-weight:700} .difm{color:var(--rojo);font-weight:700}
+/* Velocidad y avisos */
+#velocidad{position:fixed;right:14px;bottom:14px;width:290px;background:var(--panel);border:1px solid var(--borde);border-radius:var(--r);box-shadow:var(--sombra);font-size:12.5px;z-index:9}
+#velocidad .cab{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid var(--borde);font-weight:700}
+#velocidad ol{list-style:none;margin:0;padding:6px 12px;max-height:180px;overflow:auto} #velocidad li{display:flex;justify-content:space-between;gap:8px;padding:2px 0}
+#velocidad .ms{font-variant-numeric:tabular-nums;font-weight:700} .rapido{color:var(--verde)} .medio{color:var(--ambar)} .lento{color:var(--rojo)}
+#aviso{position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:20;max-width:min(640px,92vw)}
+#aviso div{padding:10px 16px;border-radius:var(--r-ch);box-shadow:var(--sombra);font-weight:600;margin-bottom:6px}
+#aviso .ok{background:var(--verde-suave);color:var(--verde);border:1px solid #bfe5cb} #aviso .mal{background:var(--rojo-suave);color:var(--rojo);border:1px solid #f3c5c7}
+</style>
+</head>
+<body>
+<div id="aviso"></div>
+
+<section id="entrada">
+  <form class="tarjeta" id="fEntrar">
+    <div><div class="marca">Repuestos <b>Chinos</b></div><h2>Piloto con Supabase</h2>
+      <div class="sub">Prueba de velocidad: búsqueda, venta, caja y reportes. Usa un usuario de prueba.</div></div>
+    <label>Usuario<input id="eUsuario" autocomplete="username" placeholder="asistente.av" required></label>
+    <label>Clave<input id="eClave" type="password" autocomplete="current-password" required></label>
+    <button class="btn pri" id="eBoton">Entrar</button>
+  </form>
+</section>
+
+<section id="app" class="oculto">
+  <header>
+    <span class="marca">Repuestos <b>Chinos</b> · piloto</span>
+    <nav id="pestanas">
+      <button data-p="vender" class="activo">Vender</button>
+      <button data-p="caja">Caja</button>
+      <button data-p="reportes">Reportes</button>
+    </nav>
+    <span class="esp"></span>
+    <label style="flex-direction:row;align-items:center;gap:6px">Tienda <select id="sede"></select></label>
+    <span class="chip" id="chTasas" title="Tasas del día"></span>
+    <span class="chip" id="chCaja"></span>
+    <span class="sub" id="quien"></span>
+    <button class="btn peq" id="salir">Salir</button>
+  </header>
+  <main>
+    <section id="p-vender">
+      <div class="vender">
+        <div>
+          <div class="busca"><input id="q" placeholder="Busca por código, descripción, vehículo o proveedor (ej. bomba aceite tiggo)" autocomplete="off"></div>
+          <div class="res"><table><thead><tr><th>Artículo</th><th>Proveedor</th><th>Existencia</th><th class="num">Precio 1</th><th class="num">Precio 2</th><th class="num costo">Costo</th></tr></thead>
+            <tbody id="resultados"><tr><td colspan="6" class="vacio">Escribe al menos 2 letras para buscar.</td></tr></tbody></table></div>
+        </div>
+        <div class="tarjeta nota">
+          <div class="fila" style="justify-content:space-between;align-items:center"><h3 style="margin:0">Nota</h3>
+            <div class="seg" id="lista"><button data-l="1" class="activo">Precio 1 · divisas</button><button data-l="2">Precio 2 · Bs</button></div></div>
+          <table class="lineas"><tbody id="lineas"><tr><td class="vacio">Toca un artículo para agregarlo.</td></tr></tbody></table>
+          <div class="totales"><span>Total</span><span class="num grande" id="tUsd">$ 0,00</span>
+            <span class="sub" id="tTasaTxt">En bolívares</span><span class="num" id="tBs">Bs 0,00</span></div>
+          <div class="fila"><label style="flex:1">Cédula / RIF (opcional)<input id="cDoc" placeholder="V12345678"></label><label style="flex:1.4">Nombre<input id="cNom"></label></div>
+          <div><div class="fila" style="justify-content:space-between;margin-bottom:6px"><b>Cobro</b><button class="btn peq" id="masPago">+ Pago</button></div>
+            <div class="pagos" id="pagos"></div>
+            <div class="sub" id="restante" style="margin-top:6px"></div></div>
+          <div class="fila" style="justify-content:flex-end"><button class="btn" id="limpiar">Vaciar</button><button class="btn pri" id="cobrar">Cobrar</button></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="p-caja" class="oculto"></section>
+
+    <section id="p-reportes" class="oculto">
+      <div class="fila" style="margin-bottom:14px">
+        <label>Desde<input type="date" id="rDesde"></label><label>Hasta<input type="date" id="rHasta"></label>
+        <label>Tienda<select id="rSede"></select></label><button class="btn pri" id="rVer">Ver</button>
+      </div>
+      <div id="rCuerpo"></div>
+    </section>
+  </main>
+  <aside id="velocidad"><div class="cab"><span>Velocidad (cada llamada)</span><button class="btn peq" id="vBorrar">Borrar</button></div><ol id="vLista"></ol></aside>
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+/* Proyecto de pruebas. La clave publishable es pública: la seguridad está en las reglas de la base de datos. */
+const SUPABASE_URL = 'https://mpmuukivziyovqqfqxmz.supabase.co';
+const SUPABASE_CLAVE = 'sb_publishable_WOkX90znxlxG7Aa4lqwtuw_2bW2zOJB';
+const DOMINIO = '@rch-piloto.test';
+const sb = window.__SB || supabase.createClient(SUPABASE_URL, SUPABASE_CLAVE);
+
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const fmt = (n, d = 2) => Number(n || 0).toLocaleString('es-VE', { minimumFractionDigits: d, maximumFractionDigits: d });
+const usd = n => '$ ' + fmt(n), bs = n => 'Bs ' + fmt(n);
+const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
+const hoy = () => new Date(Date.now() - 4 * 3600e3).toISOString().slice(0, 10);
+const S = { sesion: null, sede: null, caja: null, lista: 1, lineas: [], pagos: [] };
+
+function aviso(txt, tipo = 'ok') {
+  const d = document.createElement('div'); d.className = tipo; d.textContent = txt; $('#aviso').appendChild(d);
+  setTimeout(() => d.remove(), tipo === 'mal' ? 7000 : 4000);
+}
+function tiempo(nombre, ms) {
+  const li = document.createElement('li'); const cls = ms < 400 ? 'rapido' : ms < 1200 ? 'medio' : 'lento';
+  li.innerHTML = `<span>${esc(nombre)}</span><span class="ms ${cls}">${fmt(ms, 0)} ms</span>`;
+  $('#vLista').prepend(li); while ($('#vLista').children.length > 40) $('#vLista').lastChild.remove();
+}
+/* Llama a una función de la base de datos y mide cuánto tarda (ida y vuelta por internet). */
+async function rpc(fn, args, nombre) {
+  const t0 = performance.now();
+  const { data, error } = await sb.rpc(fn, args || {});
+  tiempo(nombre || fn, performance.now() - t0);
+  if (error) throw new Error(error.message);
+  return data;
+}
+const puede = p => S.sesion && (S.sesion.permisos.includes('*') || S.sesion.permisos.includes(p));
+const tasas = () => S.sesion.tasas;
+const tasaCobro = l => { const t = tasas(); return l === 2 ? +t.bcv : (+t.usdt || +t.implicita || +t.bcv); };
+const precio2 = (p1, it) => { const t = tasas(); return r2(+t.implicita > 0 && +t.bcv > 0 ? p1 * t.implicita / t.bcv : it.precio_1 > 0 ? p1 * it.precio_2 / it.precio_1 : p1); };
+
+/* ───── Entrada ───── */
+$('#fEntrar').addEventListener('submit', async e => {
+  e.preventDefault(); $('#eBoton').disabled = true;
+  try {
+    const u = $('#eUsuario').value.trim().toLowerCase();
+    const t0 = performance.now();
+    const { error } = await sb.auth.signInWithPassword({ email: u.includes('@') ? u : u + DOMINIO, password: $('#eClave').value });
+    if (error) throw new Error(error.message === 'Invalid login credentials' ? 'Usuario o clave incorrectos.' : error.message);
+    await iniciar(performance.now() - t0);
+  } catch (err) { aviso(err.message, 'mal'); } finally { $('#eBoton').disabled = false; }
+});
+$('#salir').addEventListener('click', async () => { await sb.auth.signOut(); location.reload(); });
+
+async function iniciar(msEntrada) {
+  S.sesion = await rpc('mi_sesion', {}, 'Cargar sesión');
+  if (msEntrada) tiempo('Entrar', msEntrada);
+  $('#entrada').classList.add('oculto'); $('#app').classList.remove('oculto');
+  $('#quien').textContent = S.sesion.nombre;
+  $('#sede').innerHTML = S.sesion.sedes.map(s => `<option value="${esc(s.codigo)}">${esc(s.codigo)} · ${esc(s.nombre)}</option>`).join('');
+  $('#rSede').innerHTML = '<option value="">Todas mis tiendas</option>' + $('#sede').innerHTML;
+  S.sede = S.sesion.sedes.some(s => s.codigo === S.sesion.sede) ? S.sesion.sede : (S.sesion.sedes[0] || {}).codigo;
+  $('#sede').value = S.sede;
+  $$('.costo').forEach(th => th.classList.toggle('oculto', !puede('ver_costos')));
+  $('#pestanas [data-p="caja"]').classList.toggle('oculto', !puede('caja'));
+  $('#pestanas [data-p="reportes"]').classList.toggle('oculto', !puede('reportes'));
+  $('#cobrar').classList.toggle('oculto', !puede('facturar'));
+  $('#rDesde').value = hoy().slice(0, 8) + '01'; $('#rHasta').value = hoy();
+  pintarTasas(); await cargarCaja(); nuevoPago(); pintarNota(); $('#q').focus();
+}
+$('#sede').addEventListener('change', async () => { S.sede = $('#sede').value; await cargarCaja(); if ($('#q').value.trim().length >= 2) buscar(); if (!$('#p-caja').classList.contains('oculto')) pintarCaja(); });
+
+function pintarTasas() {
+  const t = tasas();
+  $('#chTasas').innerHTML = `BCV ${fmt(t.bcv)} · Impl. ${fmt(t.implicita)} · USDT ${fmt(t.usdt)}` + (puede('tasa_editar') ? ' <button class="btn peq" id="editTasas">Cambiar</button>' : '');
+  const b = $('#editTasas'); if (b) b.onclick = async () => {
+    const v = prompt('Tasas del día: BCV; implícita; USDT', `${t.bcv}; ${t.implicita}; ${t.usdt}`); if (!v) return;
+    const [a, i, u] = v.split(';').map(x => Number(String(x).trim().replace(',', '.')));
+    try { S.sesion.tasas = await rpc('guardar_tasas', { p_bcv: a, p_implicita: i || 0, p_usdt: u || 0 }, 'Guardar tasas'); pintarTasas(); pintarNota(); aviso('Tasas guardadas.'); }
+    catch (err) { aviso(err.message, 'mal'); }
+  };
+}
+async function cargarCaja() {
+  S.caja = puede('caja') ? await rpc('caja_abierta', { p_sede: S.sede }, 'Estado de la caja') : null;
+  const ch = $('#chCaja'); ch.className = 'chip ' + (S.caja ? 'ok' : 'aviso');
+  ch.textContent = S.caja ? 'Caja ' + S.caja.numero + ' abierta' : puede('caja') ? 'Caja cerrada' : 'Sin caja';
+}
+
+/* ───── Pestañas ───── */
+$('#pestanas').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  $$('#pestanas button').forEach(x => x.classList.toggle('activo', x === b));
+  ['vender', 'caja', 'reportes'].forEach(p => $('#p-' + p).classList.toggle('oculto', p !== b.dataset.p));
+  if (b.dataset.p === 'caja') pintarCaja();
+  if (b.dataset.p === 'reportes' && !$('#rCuerpo').innerHTML) verReporte();
+});
+
+/* ───── Búsqueda ───── */
+let espera, ultima = 0, resultados = [];
+$('#q').addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(buscar, 250); });
+async function buscar() {
+  const q = $('#q').value.trim(); const yo = ++ultima;
+  if (q.length < 2) { $('#resultados').innerHTML = '<tr><td colspan="6" class="vacio">Escribe al menos 2 letras para buscar.</td></tr>'; return; }
+  try {
+    const r = await rpc('buscar_articulos', { p_texto: q, p_limite: 60 }, `Buscar «${q}»`);
+    if (yo !== ultima) return;
+    resultados = r || []; pintarResultados();
+  } catch (err) { aviso(err.message, 'mal'); }
+}
+function pintarResultados() {
+  const costos = puede('ver_costos'), cols = costos ? 6 : 5;
+  if (!resultados.length) { $('#resultados').innerHTML = `<tr><td colspan="${cols}" class="vacio">No hay artículos con esas palabras.</td></tr>`; return; }
+  $('#resultados').innerHTML = resultados.map((a, i) => {
+    const ex = ['AV', 'SJ', 'BQ', 'BQO'].map(s => { const c = +(a.existencias[s] || 0); return `<span class="ex ${c > 0 ? 'hay' : ''} ${s === S.sede ? 'mia' : ''}" title="${s}">${s}<br>${fmt(c, 0)}</span>`; }).join(' ');
+    return `<tr data-i="${i}"><td><div class="desc">${esc(a.descripcion)}</div><div class="apl">${esc(a.aplicacion)}</div><div class="mono sub">${esc(a.codigo_interno)} · ${esc(a.codigo_proveedor)}</div></td>
+      <td>${esc(a.proveedor)}</td><td style="white-space:nowrap">${ex}</td><td class="num">${usd(a.precio_1)}</td><td class="num">${usd(a.precio_2)}</td>
+      ${costos ? `<td class="num sub">${usd(a.costo_1)}</td>` : ''}</tr>`;
+  }).join('');
+}
+$('#resultados').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-i]'); if (!tr) return;
+  const a = resultados[+tr.dataset.i], ya = S.lineas.find(l => l.item.item_id === a.item_id);
+  if (ya) ya.cantidad++; else S.lineas.push({ item: a, cantidad: 1, precio_1: a.precio_1 });
+  pintarNota();
+});
+
+/* ───── Nota y cobro ───── */
+$('#lista').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; S.lista = +b.dataset.l; $$('#lista button').forEach(x => x.classList.toggle('activo', x === b)); pintarNota(); });
+function totales() {
+  const t1 = r2(S.lineas.reduce((s, l) => s + r2(l.cantidad * l.precio_1), 0));
+  const t2 = r2(S.lineas.reduce((s, l) => s + r2(l.cantidad * precio2(l.precio_1, l.item)), 0));
+  const total = S.lista === 1 ? t1 : t2, tc = tasaCobro(S.lista);
+  const pagado = r2(S.pagos.reduce((s, p) => { const m = S.sesion.metodos.find(x => x.codigo === p.metodo); const v = Number(p.monto) || 0; return s + (m && m.moneda === 'BS' ? r2(v / tc) : v); }, 0));
+  return { total, tc, bs: r2(total * tc), pagado, falta: r2(total - pagado) };
+}
+function pintarNota() {
+  if (!S.sesion) return;
+  $('#lineas').innerHTML = S.lineas.length ? S.lineas.map((l, i) => {
+    const p = S.lista === 1 ? l.precio_1 : precio2(l.precio_1, l.item);
+    return `<tr><td><div class="desc" style="font-size:13px">${esc(l.item.descripcion)}</div><div class="apl">${esc(l.item.codigo_interno)} · ${esc(l.item.proveedor)}</div></td>
+      <td><input type="number" min="1" step="1" value="${l.cantidad}" data-c="${i}" title="Cantidad"></td>
+      <td><input type="number" min="0" step="0.01" class="precio" value="${l.precio_1}" data-p="${i}" title="Precio 1 ($)">${S.lista === 2 ? `<div class="sub num">P2 ${usd(p)}</div>` : ''}</td>
+      <td class="num" style="white-space:nowrap">${usd(r2(l.cantidad * p))}</td><td><button class="btn peq" data-x="${i}" title="Quitar">✕</button></td></tr>`;
+  }).join('') : '<tr><td class="vacio">Toca un artículo para agregarlo.</td></tr>';
+  const t = totales();
+  $('#tUsd').textContent = usd(t.total); $('#tBs').textContent = bs(t.bs);
+  $('#tTasaTxt').textContent = `En bolívares (tasa ${fmt(t.tc)})`;
+  $('#restante').innerHTML = !S.lineas.length ? '' : t.falta > 0.009 ? `Falta cobrar <b>${usd(t.falta)}</b> = ${bs(t.falta * t.tc)}` : t.falta < -0.009 ? `Vuelto: <b>${usd(-t.falta)}</b>` : '<span class="dif0">Cobro completo</span>';
+  $('#cobrar').disabled = !S.lineas.length || !S.caja;
+  $('#cobrar').title = S.caja ? '' : 'Abre la caja de la tienda para cobrar';
+}
+$('#lineas').addEventListener('change', e => {
+  const c = e.target.dataset.c, p = e.target.dataset.p;
+  if (c !== undefined) S.lineas[c].cantidad = Math.max(1, Math.round(+e.target.value || 1));
+  if (p !== undefined) S.lineas[p].precio_1 = r2(Math.max(0, +e.target.value || 0));
+  pintarNota();
+});
+$('#lineas').addEventListener('click', e => { const x = e.target.closest('[data-x]'); if (x) { S.lineas.splice(+x.dataset.x, 1); pintarNota(); } });
+function nuevoPago() { S.pagos.push({ metodo: (S.sesion.metodos[0] || {}).codigo, monto: '', referencia: '' }); pintarPagos(); }
+function pintarPagos() {
+  $('#pagos').innerHTML = S.pagos.map((p, i) => `<div class="pago">
+    <select data-m="${i}">${S.sesion.metodos.map(m => `<option value="${esc(m.codigo)}" ${m.codigo === p.metodo ? 'selected' : ''}>${esc(m.nombre)}</option>`).join('')}</select>
+    <input type="number" step="0.01" min="0" placeholder="Monto" value="${esc(p.monto)}" data-v="${i}">
+    <input placeholder="Referencia" value="${esc(p.referencia)}" data-r="${i}">
+    <button class="btn peq" data-f="${i}" title="Poner lo que falta">Resto</button></div>`).join('');
+}
+$('#masPago').addEventListener('click', nuevoPago);
+$('#pagos').addEventListener('input', e => {
+  const d = e.target.dataset;
+  if (d.m !== undefined) S.pagos[d.m].metodo = e.target.value;
+  if (d.v !== undefined) S.pagos[d.v].monto = e.target.value;
+  if (d.r !== undefined) S.pagos[d.r].referencia = e.target.value;
+  pintarNota();
+});
+$('#pagos').addEventListener('click', e => {
+  const f = e.target.closest('[data-f]'); if (!f) return;
+  const i = +f.dataset.f, p = S.pagos[i]; p.monto = ''; const t = totales();
+  const m = S.sesion.metodos.find(x => x.codigo === p.metodo);
+  p.monto = t.falta > 0 ? String(m && m.moneda === 'BS' ? r2(t.falta * t.tc) : t.falta) : '';
+  pintarPagos(); pintarNota();
+});
+$('#limpiar').addEventListener('click', vaciar);
+function vaciar() { S.lineas = []; S.pagos = []; nuevoPago(); $('#cDoc').value = ''; $('#cNom').value = ''; pintarNota(); }
+$('#cobrar').addEventListener('click', async () => {
+  const b = $('#cobrar'); b.disabled = true;
+  try {
+    const r = await rpc('registrar_venta', { p: {
+      sede: S.sede, lista: S.lista,
+      cliente: $('#cDoc').value.trim() ? { documento: $('#cDoc').value.trim(), nombre: $('#cNom').value.trim() } : null,
+      lineas: S.lineas.map(l => ({ item_id: l.item.item_id, cantidad: l.cantidad, precio_1: l.precio_1 })),
+      pagos: S.pagos.filter(p => Number(p.monto) > 0).map(p => ({ metodo: p.metodo, monto: Number(p.monto), referencia: p.referencia })) } }, 'Cobrar nota');
+    aviso(`Nota ${r.numero} cobrada: ${usd(r.total_usd)}` + (r.vuelto_usd > 0 ? ` · vuelto ${usd(r.vuelto_usd)}` : ''));
+    vaciar(); if ($('#q').value.trim().length >= 2) buscar();
+  } catch (err) { aviso(err.message, 'mal'); } finally { pintarNota(); }
+});
+
+/* ───── Caja ───── */
+async function pintarCaja() {
+  const el = $('#p-caja'); await cargarCaja();
+  if (!S.caja) {
+    el.innerHTML = `<div class="tarjeta" style="max-width:520px"><h3>Abrir la caja de ${esc(S.sede)}</h3>
+      <div class="fila"><label>Fondo en $<input type="number" id="fUsd" value="0" step="0.01"></label><label>Fondo en Bs<input type="number" id="fBs" value="0" step="0.01"></label>
+      <button class="btn pri" id="abrir">Abrir caja</button></div></div>`;
+    $('#abrir').onclick = async () => {
+      try { await rpc('abrir_caja', { p_sede: S.sede, p_fondo_usd: +$('#fUsd').value || 0, p_fondo_bs: +$('#fBs').value || 0 }, 'Abrir caja'); aviso('Caja abierta.'); pintarCaja(); pintarNota(); }
+      catch (err) { aviso(err.message, 'mal'); }
+    };
+    return;
+  }
+  const r = await rpc('resumen_caja', { p_caja_id: S.caja.id }, 'Resumen de la caja');
+  el.innerHTML = `<div class="rejilla">
+      <div class="tarjeta cifra"><div class="t">Caja</div><div class="v">${esc(r.caja.numero)}</div><div class="sub">Abierta por ${esc(r.caja.abierta_por)}</div></div>
+      <div class="tarjeta cifra"><div class="t">Notas cobradas</div><div class="v">${fmt(r.notas, 0)}</div></div>
+      <div class="tarjeta cifra"><div class="t">Total vendido</div><div class="v">${usd(r.total_usd)}</div></div>
+      <div class="tarjeta cifra"><div class="t">Fondo inicial</div><div class="v" style="font-size:16px">${usd(r.caja.fondo_usd)} · ${bs(r.caja.fondo_bs)}</div></div></div>
+    <div class="tarjeta"><h3>Cerrar la caja: lo cobrado por método y lo contado</h3>
+      <table><thead><tr><th>Método</th><th class="num">Cobrado</th><th class="num">En $</th><th class="num">Contado o reportado</th></tr></thead><tbody>
+      ${r.metodos.map(m => `<tr><td>${esc(m.nombre)}</td><td class="num">${m.moneda === 'BS' ? bs(m.monto) : usd(m.monto)}</td><td class="num sub">${usd(m.monto_usd)}</td>
+        <td class="num"><input type="number" step="0.01" data-cont="${esc(m.metodo)}" style="width:130px;text-align:right" placeholder="${fmt(m.monto + (m.metodo === 'EFECTIVO_USD' ? +r.caja.fondo_usd : m.metodo === 'EFECTIVO_BS' ? +r.caja.fondo_bs : 0))}"></td></tr>`).join('')}
+      </tbody></table><div class="fila" style="justify-content:flex-end;margin-top:10px"><span class="sub">El efectivo contado incluye el fondo inicial.</span><button class="btn pri" id="cerrar">Cerrar caja</button></div></div>
+    <div id="cierre"></div>`;
+  $('#cerrar').onclick = async () => {
+    const contado = {}; $$('[data-cont]').forEach(i => { contado[i.dataset.cont] = i.value === '' ? Number(String(i.placeholder).replace(/\./g, '').replace(',', '.')) : +i.value; });
+    if (!confirm('¿Cerrar la caja ' + r.caja.numero + '?')) return;
+    try {
+      const c = await rpc('cerrar_caja', { p_caja_id: S.caja.id, p_contado: contado }, 'Cerrar caja');
+      aviso('Caja cerrada.'); await cargarCaja(); pintarNota();
+      $('#p-caja').innerHTML = `<div class="tarjeta"><h3>Cierre de ${esc(r.caja.numero)}</h3><table><thead><tr><th>Método</th><th class="num">Cobrado</th><th class="num">Contado</th><th class="num">Diferencia</th></tr></thead><tbody>
+        ${c.metodos.map(m => `<tr><td>${esc(m.nombre)}</td><td class="num">${fmt(m.monto)}</td><td class="num">${fmt(m.contado)}</td><td class="num ${Math.abs(m.diferencia) < 0.01 ? 'dif0' : 'difm'}">${fmt(m.diferencia)}</td></tr>`).join('')}
+        </tbody></table><div class="fila" style="margin-top:10px"><button class="btn" id="otraCaja">Abrir otra caja</button></div></div>`;
+      $('#otraCaja').onclick = pintarCaja;
+    } catch (err) { aviso(err.message, 'mal'); }
+  };
+}
+
+/* ───── Reportes ───── */
+$('#rVer').addEventListener('click', verReporte);
+async function verReporte() {
+  try {
+    const r = await rpc('reporte_ventas', { p_desde: $('#rDesde').value, p_hasta: $('#rHasta').value, p_sede: $('#rSede').value || null }, 'Reporte de ventas');
+    const nom = c => (S.sesion.metodos.find(m => m.codigo === c) || {}).nombre || c;
+    const tabla = (cab, filas) => `<table><thead><tr>${cab.map((c, i) => `<th class="${i ? 'num' : ''}">${c}</th>`).join('')}</tr></thead><tbody>${filas.length ? filas.join('') : `<tr><td colspan="${cab.length}" class="vacio">Sin ventas</td></tr>`}</tbody></table>`;
+    $('#rCuerpo').innerHTML = `<div class="rejilla">
+        <div class="tarjeta cifra"><div class="t">Notas</div><div class="v">${fmt(r.totales.notas, 0)}</div></div>
+        <div class="tarjeta cifra"><div class="t">Vendido</div><div class="v">${usd(r.totales.total_usd)}</div></div>
+        <div class="tarjeta cifra"><div class="t">Equivalente en Bs</div><div class="v" style="font-size:18px">${bs(r.totales.total_bs)}</div></div></div>
+      <div class="dos">
+        <div class="tarjeta"><h3>Por día</h3>${tabla(['Día', 'Notas', 'Vendido'], r.por_dia.map(d => `<tr><td>${esc(d.dia)}</td><td class="num">${d.notas}</td><td class="num">${usd(d.total_usd)}</td></tr>`))}</div>
+        <div class="tarjeta"><h3>Por tienda</h3>${tabla(['Tienda', 'Notas', 'Vendido'], r.por_sede.map(d => `<tr><td>${esc(d.sede)}</td><td class="num">${d.notas}</td><td class="num">${usd(d.total_usd)}</td></tr>`))}
+          <h3 style="margin-top:14px">Por método de pago</h3>${tabla(['Método', 'Monto', 'En $'], r.por_metodo.map(d => `<tr><td>${esc(nom(d.metodo))}</td><td class="num">${fmt(d.monto)}</td><td class="num">${usd(d.monto_usd)}</td></tr>`))}</div>
+      </div>
+      <div class="tarjeta" style="margin-top:16px"><h3>Los 20 artículos más vendidos</h3>${tabla(['Artículo', 'Unidades', 'Vendido'], r.top.map(d => `<tr><td><b>${esc(d.descripcion)}</b> <span class="sub mono">${esc(d.codigo_interno)} · ${esc(d.proveedor)}</span></td><td class="num">${fmt(d.cantidad, 0)}</td><td class="num">${usd(d.total_usd)}</td></tr>`))}</div>`;
+  } catch (err) { aviso(err.message, 'mal'); }
+}
+
+$('#vBorrar').addEventListener('click', () => { $('#vLista').innerHTML = ''; });
+/* Si ya había entrado, sigue la sesión */
+sb.auth.getSession().then(({ data }) => { if (data && data.session) iniciar().catch(err => { aviso(err.message, 'mal'); }); });
+</script>
+</body>
+</html>

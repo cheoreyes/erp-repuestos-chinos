@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <title>ERP Repuestos Chinos</title>
+  <?!= include('Estilos'); ?>
+</head>
+<body>
+  <!-- Pantalla de acceso -->
+  <section id="vLogin" class="login oculto">
+    <div class="login-arte">
+      <div style="display:flex;align-items:center;gap:12px"><span class="logo grande">RC</span><b style="font-size:18px">Repuestos Chinos</b></div>
+      <div>
+        <h1>Inventario, ventas y compras de las 4 tiendas en un solo lugar.</h1>
+        <p>Existencias en tiempo real por tienda, notas de entrega con cobro mixto, crédito con límite y trazabilidad de cada movimiento.</p>
+        <ul><li>✓ Búsqueda con <b>*</b> en todo el catálogo</li><li>✓ Kárdex y auditoría de cada movimiento</li><li>✓ Cuentas por cobrar y por pagar al día</li></ul>
+      </div>
+      <small style="color:#9fb3cf">Aviadores · San Jacinto · Barquisimeto Este · Barquisimeto Oeste</small>
+    </div>
+    <div class="login-lado">
+      <form class="login-caja" id="fLogin" autocomplete="on">
+        <div><h2>Bienvenido</h2><small>Entra con tu usuario personal</small></div>
+        <label>Usuario<input id="lUsuario" autocomplete="username" required autofocus placeholder="nombre.apellido"></label>
+        <label>Clave<input id="lClave" type="password" autocomplete="current-password" required></label>
+        <button class="btn primario grande ancho" type="submit">Entrar</button>
+        <p class="error" id="lError" style="margin:0;min-height:1.2em;font-size:13px"></p>
+      </form>
+    </div>
+  </section>
+
+  <!-- Aplicación -->
+  <section id="vApp" class="app oculto">
+    <header class="barra">
+      <div class="marca"><span class="logo">RC</span><div><span id="bEmpresa">Repuestos Chinos</span><small>Sistema administrativo</small></div></div>
+      <label class="selector" title="Tienda en la que trabajas"><span id="icoSede"></span><div><small>Tienda</small><select id="bSede"></select></div></label>
+      <button class="chip" id="bTasa" title="Tasa del día"><span id="icoTasa"></span><span><small>Tasa del día</small><b id="bTasaV">—</b></span></button>
+      <div class="espacio"></div>
+      <div id="bAcciones" style="display:flex;gap:8px"></div>
+      <button class="icono" id="bTema" title="Modo oscuro / claro"></button>
+      <div class="usuario" id="bUsuario" tabindex="0">
+        <span class="avatar" id="bAvatar"></span>
+        <span class="nom"><b id="bNombre"></b><small id="bRol"></small></span>
+        <div class="menu">
+          <button data-accion="clave"></button>
+          <button data-accion="recargar"></button>
+          <button data-accion="salir"></button>
+        </div>
+      </div>
+    </header>
+    <nav class="lateral" id="menu"></nav>
+    <main class="contenido" id="vista"></main>
+  </section>
+
+  <div id="modal" class="modal oculto"><div class="modal-caja"><button class="cerrar" data-cerrar title="Cerrar">×</button><div id="modalCuerpo"></div></div></div>
+  <div id="avisos" class="avisos"></div>
+  <div id="cargando" class="cargando oculto"><div class="spinner"></div></div>
+
+  <?!= include('App'); ?>
+  <?!= include('UiInicio'); ?>
+  <?!= include('UiVentas'); ?>
+  <?!= include('UiCompras'); ?>
+  <script>arrancar();</script>
+</body>
+</html>

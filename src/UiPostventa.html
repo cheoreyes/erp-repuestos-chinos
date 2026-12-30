@@ -1,0 +1,415 @@
+<script>
+/* ═══════════ Postventa (Fase 4): devoluciones, cambios de pieza, modificación de notas, garantías y reportes ═══════════ */
+
+const TIPO_PV = { DEVOLUCION: 'Devolución', CAMBIO: 'Cambio de pieza', MODIFICACION: 'Modificar nota' };
+const DESTINO_PV = { INVENTARIO: 'Vuelve al inventario (no aplica / está buena)', PERDIDA: 'Dañada: pérdida', GARANTIA: 'Dañada: garantía con el proveedor' };
+const misSedesPv = () => S.ini.sedes.filter(s => S.ses.sedes[0] === '*' || S.ses.sedes.includes(s.codigo));
+
+/** Devolución, cambio o modificación de una nota de venta (n viene de getNota). */
+function dialogoPostventa(n, tipo) {
+  const f = n.fraccion;
+  const lineas = [];   // lo que queda por devolver, agrupado por artículo
+  n.items.forEach(i => {
+    const q = i.cantidad - (i.devuelta || 0);
+    if (q <= 0) return;
+    const ya = lineas.find(l => l.itemId === i.itemId);
+    if (ya) { ya.valor = (ya.valor * ya.max + i.valorUnit * q) / (ya.max + q); ya.max += q; }
+    else lineas.push({ itemId: i.itemId, i, max: q, valor: i.valorUnit, cantidad: 0, destino: 'INVENTARIO' });
+  });
+  const nuevos = [], pagos = [];
+  const conEntrega = tipo !== 'DEVOLUCION';
+  const autorizado = puede('devolucion');
+  abrirModal(`<div class="cabecera"><div><h2>${ico('refrescar')} ${TIPO_PV[tipo]} · ${esc(n.numero)}</h2>
+      <small>${esc(n.clienteNombre)} · ${est(n.estado)} · pagó ${usd(f * 100, 0)} % en divisas: lo devuelto se valora a lo que realmente pagó</small></div></div>
+    ${tipo === 'MODIFICACION' ? '<div class="nota">Quita o agrega artículos. La nota queda con la firma <b>MODIFICADO</b> y tu usuario.</div>' : ''}
+    <h3>${tipo === 'MODIFICACION' ? 'Artículos que se quitan' : 'Lo que devuelve el cliente'}</h3>
+    <div class="tabla-cont"><table><thead><tr><th>Artículo</th><th class="num">En la nota</th><th class="num">Valor c/u</th><th class="num">Devuelve</th><th>Qué pasa con la pieza</th></tr></thead><tbody>
+      ${lineas.map((l, k) => `<tr><td><span class="mono">${esc(l.i.codigoInterno)}</span> ${provTag(l.i.proveedor)} <span class="mono">${esc(l.i.codigoProveedor)}</span><div class="det">${esc(l.i.descripcion)}</div></td>
+        <td class="num">${l.max}</td><td class="num">$ ${usd(l.valor)}</td><td class="num"><input type="number" min="0" max="${l.max}" step="1" value="0" data-dq="${k}" style="width:70px"></td>
+        <td><select data-dd="${k}">${Object.keys(DESTINO_PV).map(d => `<option value="${d}">${DESTINO_PV[d]}</option>`).join('')}</select></td></tr>`).join('') || '<tr><td colspan="5" class="det">Ya no quedan artículos en la nota.</td></tr>'}</tbody></table></div>
+    ${conEntrega ? `<h3 style="margin-top:14px">${tipo === 'MODIFICACION' ? 'Artículos que se agregan' : 'Lo que se lleva a cambio'}</h3>${pickerHtml('pvPick', 'Busca la pieza nueva (puede ser la misma)')}<div id="pvNuevos" style="margin-top:8px"></div>` : ''}
+    <div class="panel" id="pvRes" style="margin-top:14px"></div>
+    <div id="pvDinero"></div>
+    <label style="margin-top:10px">Motivo<textarea id="pvMot" rows="2" placeholder="Ej.: no aplica al vehículo, llegó dañada, se cargó otra pieza…"></textarea></label>
+    ${autorizado ? '' : `<div class="panel" style="margin-top:10px"><b>${ico('llave')} Autorización de un gerente</b><div class="grid2" style="margin-top:6px"><label>Usuario<input id="pvAu" autocomplete="off"></label><label>Clave<input id="pvAc" type="password" autocomplete="new-password"></label></div></div>`}
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn" data-cerrar>Cancelar</button><button class="btn primario" id="pvOk">${ico('check')} Registrar</button></div>`, 1000);
+
+  let D = 0, resto = 0;
+  const pintarNuevos = () => {
+    $('#pvNuevos').innerHTML = !nuevos.length ? '<div class="det">Sin artículos nuevos.</div>' : `<div class="tabla-cont"><table><thead><tr><th>Artículo</th><th class="num">Stock</th><th class="num">Valor c/u</th><th class="num">Cant.</th><th></th></tr></thead><tbody>
+      ${nuevos.map((x, k) => { const it = itemDe(x.itemId); return `<tr><td>${it ? etiquetaItem(it) : x.itemId}<div class="det">${esc(it ? val(it, 'DESC') : '')}</div></td><td class="num">${stockDe(x.itemId, n.sede)}</td>
+        <td class="num">$ ${usd(x.valor)}<div class="det">Bs ${usd(x.valor * tasaDe(n.tipoPrecio))}</div></td><td class="num"><input type="number" min="1" step="1" value="${x.cantidad}" data-nq="${k}" style="width:70px"></td><td><button class="btn chico rojo" data-nx="${k}">${ico('x')}</button></td></tr>`; }).join("")}</tbody></table></div>`;
+    $$('[data-nq]').forEach(i => i.oninput = () => { nuevos[i.dataset.nq].cantidad = Math.max(1, Math.floor(Number(i.value) || 1)); calcular(); });
+    $$('[data-nx]').forEach(b => b.onclick = () => { nuevos.splice(Number(b.dataset.nx), 1); pintarNuevos(); calcular(); });
+  };
+  let ed = null, aDeuda = false, destino = '', monedaR = 'USD';
+  const pintarDinero = () => {
+    const c = $('#pvDinero');
+    if (D < -0.005 && resto > 0.005) {
+      c.innerHTML = `<div class="panel" style="margin-top:10px"><b>¿Qué se hace con $ ${usd(resto)} a favor del cliente?</b>
+        <div class="segmento" id="pvDest" style="margin-top:8px"><button data-v="SALDO_FAVOR" class="${destino === 'SALDO_FAVOR' ? 'activo' : ''}" ${n.clienteId ? '' : 'disabled title="La nota no tiene cliente identificado"'}>${ico('favor')} Saldo a favor</button>
+          <button data-v="REINTEGRO" class="${destino === 'REINTEGRO' ? 'activo' : ''}">${ico('billete')} Reintegro en efectivo</button></div>
+        ${destino === 'REINTEGRO' ? `<div class="segmento" id="pvMon" style="margin-top:8px"><button data-v="USD" class="${monedaR === 'USD' ? 'activo' : ''}">$ ${usd(resto)}</button><button data-v="BS" class="${monedaR === 'BS' ? 'activo' : ''}">${bs(resto * tasaDe(n.tipoPrecio))}</button></div>
+          <div class="det" style="margin-top:6px">Sale de la caja de la tienda${cajaActual() ? ' ' + esc(cajaActual().numero) : ' (ábrela antes)'}.</div>` : ''}</div>`;
+      $$('#pvDest button').forEach(b => b.onclick = () => { destino = b.dataset.v; pintarDinero(); });
+      $$('#pvMon button').forEach(b => b.onclick = () => { monedaR = b.dataset.v; pintarDinero(); });
+    } else if (D > 0.005) {
+      const pagado = pagos.reduce((s, p) => s + (p.moneda === 'BS' ? (Number(p.monto) || 0) / tasaDe(n.tipoPrecio) : (Number(p.monto) || 0)), 0);
+      c.innerHTML = `<div class="panel" style="margin-top:10px"><b>Cobrar la diferencia: $ ${usd(D)} · ${bs(D * tasaDe(n.tipoPrecio))}</b> <span class="det">· cobrado $ ${usd(pagado)}</span>
+        <div class="metodos" id="pvMet" style="margin:8px 0"><div class="grid">${(S.ini.metodos || []).filter(m => m.tipo !== 'SALDO_FAVOR').map(tarjetaMetodo).join('')}</div></div><div id="pvPagos"></div>
+        ${n.estado === 'CREDITO' ? `<label class="chk" style="margin-top:6px"><input type="checkbox" id="pvDeuda" ${aDeuda ? 'checked' : ''}> Lo que no se cobre se suma a la deuda de la nota</label>` : ''}</div>`;
+      ed = editorPagos($('#pvPagos'), pagos, () => { const t = $('#pvRes'); if (t) pintarResumen(); }, () => tasaDe(n.tipoPrecio));
+      $$('#pvMet [data-metodo]').forEach(b => b.onclick = () => { const m = metodoDe(b.dataset.metodo); const falta = Math.max(0, D - pagos.reduce((s, p) => s + (p.moneda === 'BS' ? (Number(p.monto) || 0) / tasaDe(n.tipoPrecio) : (Number(p.monto) || 0)), 0)); ed.agregar(m.codigo, m.moneda === 'BS' ? falta * tasaDe(n.tipoPrecio) : falta); });
+      if ($('#pvDeuda')) $('#pvDeuda').onchange = e => { aDeuda = e.target.checked; };
+    } else c.innerHTML = '';
+  };
+  const pintarResumen = () => {
+    const dev = lineas.reduce((s, l) => s + l.cantidad * l.valor, 0), ent = nuevos.reduce((s, x) => s + x.cantidad * x.valor, 0);
+    D = r2(ent - dev);
+    const rebaja = D < 0 && n.estado === 'CREDITO' ? Math.min(-D, n.saldo) : 0;
+    resto = D < 0 ? r2(-D - rebaja) : 0;
+    $('#pvRes').innerHTML = `<table class="factura-tot" style="margin:0 0 0 auto"><tr><td>Valor de lo devuelto</td><td class="num">$ ${usd(dev)}</td></tr>
+      ${conEntrega ? `<tr><td>Valor de lo que se lleva</td><td class="num">$ ${usd(ent)}</td></tr>` : ''}
+      <tr class="g"><td>${D > 0.005 ? 'El cliente paga' : D < -0.005 ? 'A favor del cliente' : 'Sin diferencia'}</td><td class="num">$ ${usd(Math.abs(D))}</td></tr>
+      ${rebaja ? `<tr><td>Rebaja la deuda de la nota</td><td class="num">$ ${usd(rebaja)}</td></tr>` : ''}</table>`;
+  };
+  const calcular = () => { pintarResumen(); pintarDinero(); };
+  $$('[data-dq]').forEach(i => i.oninput = () => { const l = lineas[i.dataset.dq]; l.cantidad = Math.max(0, Math.min(l.max, Math.floor(Number(i.value) || 0))); calcular(); });
+  $$('[data-dd]').forEach(s => { if (tipo === 'MODIFICACION') s.value = 'INVENTARIO'; s.onchange = () => { lineas[s.dataset.dd].destino = s.value; }; });
+  if (conEntrega) {
+    activarPicker('pvPick', id => {
+      const it = itemDe(id);
+      const p1 = Number(val(it, 'P1')) || 0, p2 = p2De(it);
+      if (!(p1 > 0)) return aviso('Este artículo no tiene Precio 1.', 'error');
+      const ya = nuevos.find(x => x.itemId === id);
+      if (ya) ya.cantidad++; else nuevos.push({ itemId: id, cantidad: 1, valor: r2(f * p1 + (1 - f) * p2) });
+      pintarNuevos(); calcular();
+    }, { almacen: () => n.sede, precio: true });
+    pintarNuevos();
+  }
+  calcular();
+  $('#pvOk').onclick = async () => {
+    const datos = {
+      notaId: n.id, tipo, motivo: $('#pvMot').value,
+      devueltos: lineas.filter(l => l.cantidad > 0).map(l => ({ itemId: l.itemId, cantidad: l.cantidad, destino: l.destino })),
+      entregados: nuevos.map(x => ({ itemId: x.itemId, cantidad: x.cantidad })),
+      destinoDinero: destino, monedaReintegro: monedaR, aDeuda,
+      pagos: D > 0.005 ? pagos.filter(p => Number(p.monto) > 0) : [],
+    };
+    try {
+      if (!autorizado) {
+        if (!$('#pvAu').value || !$('#pvAc').value) return aviso('Un gerente debe escribir su usuario y clave.', 'error');
+        datos.autorizacion = (await conCarga(call('autorizarPostventa', $('#pvAu').value, $('#pvAc').value))).ticket;
+      }
+      const r = await conSaldoOtraTienda(t => conCarga(call('registrarPostventa', Object.assign({}, datos, { autorizacionFavor: t }))));
+      const partes = [r.rebajaDeuda && `rebaja la deuda $ ${usd(r.rebajaDeuda)}`, r.saldoFavor && `saldo a favor $ ${usd(r.saldoFavor)}`,
+        r.reintegro && `entrega al cliente ${r.reintegroMoneda === 'BS' ? bs(r.reintegroMonto) : '$ ' + usd(r.reintegroMonto)} de tu caja`, r.cobrado && `cobrado $ ${usd(r.cobrado)}`,
+        r.aDeuda && `$ ${usd(r.aDeuda)} a la deuda`, r.garantias && `${r.garantias} pieza(s) a garantía`].filter(Boolean);
+      aviso(`${r.numero} registrado${partes.length ? ': ' + partes.join(' · ') : ''}.`, 'ok');
+      cerrarModal(); refrescarExistencias().catch(() => {});
+      imprimirPostventa(r.id);
+    } catch (e) { if (!autorizado && $('#pvAc')) $('#pvAc').value = ''; fallo(e); }
+  };
+}
+
+async function imprimirPostventa(id) {
+  let d;
+  try { d = await conCarga(call('getPostventa', id)); } catch (e) { return fallo(e); }
+  const tcP = d.tasa || tasa();
+  const fila = i => `<tr><td class="n">${i.cantidad}</td><td>${esc(i.descripcion)}${i.destino ? `<br><small>${esc(DESTINO_PV[i.destino] || i.destino)}</small>` : ''}</td>
+    <td class="n">$ ${usd(i.valorUnit)}<br><small>Bs ${usd(i.valorUnit * tcP)}</small></td><td class="n">$ ${usd(i.valorUnit * i.cantidad)}<br><small>Bs ${usd(i.valorUnit * i.cantidad * tcP)}</small></td></tr>`;
+  const dev = d.items.filter(i => i.sentido === 'DEVUELTO'), ent = d.items.filter(i => i.sentido === 'ENTREGADO');
+  const tabla = (t, l) => l.length ? `<h3>${t}</h3><table><thead><tr><th class="n">Cant.</th><th>Descripción</th><th class="n">Valor c/u</th><th class="n">Total</th></tr></thead><tbody>${l.map(fila).join('')}</tbody></table>` : '';
+  const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(d.numero)}</title><style>${ESTILO_DOC}</style></head><body>
+    <div class="cab"><div><h1>${esc(d.empresa)}</h1><div>${esc(d.sedeNombre)}${d.sedeRif ? ' · RIF ' + esc(d.sedeRif) : ''}</div></div>
+      <div style="text-align:right"><h1>${esc(d.tipoNombre)}</h1><div style="font-size:16px"><b>${esc(d.numero)}</b></div><div>${esc(d.fecha)}</div><div>Nota ${esc(d.nota)}</div></div></div>
+    <div class="g"><div><b>Cliente:</b> ${esc(d.cliente)}</div><div><b>Hecho por:</b> ${esc(d.usuario)}${d.autorizo ? ' · autorizó ' + esc(d.autorizo) : ''}</div><div style="grid-column:1/-1"><b>Motivo:</b> ${esc(d.motivo)}</div></div>
+    ${tabla(d.tipo === 'MODIFICACION' ? 'Artículos que se quitan' : 'Devuelve', dev)}${tabla(d.tipo === 'MODIFICACION' ? 'Artículos que se agregan' : 'Se lleva', ent)}
+    <table class="tot"><tr class="g2"><td>${d.diferencia > 0 ? 'Diferencia a pagar' : d.diferencia < 0 ? 'A favor del cliente' : 'Sin diferencia'}</td><td class="n">$ ${usd(Math.abs(d.diferencia))}<br><small>Bs ${usd(Math.abs(d.diferencia) * tcP)}</small></td></tr>
+      ${d.rebajaDeuda ? `<tr><td>Rebaja de la deuda</td><td class="n">$ ${usd(d.rebajaDeuda)}</td></tr>` : ''}${d.saldoFavor ? `<tr><td>Queda como saldo a favor</td><td class="n">$ ${usd(d.saldoFavor)}</td></tr>` : ''}
+      ${d.reintegro ? `<tr><td>Reintegro en efectivo</td><td class="n">${d.reintegroMoneda === 'BS' ? 'Bs ' + usd(d.reintegroMonto) : '$ ' + usd(d.reintegroMonto)}</td></tr>` : ''}
+      ${d.cobrado ? `<tr><td>Cobrado</td><td class="n">$ ${usd(d.cobrado)}</td></tr>` : ''}${d.aDeuda ? `<tr><td>Sumado a la deuda</td><td class="n">$ ${usd(d.aDeuda)}</td></tr>` : ''}</table>
+    <div class="f"><div>Recibe el cliente</div><div>Entrega la tienda</div></div>
+    <div class="pie">Nota de crédito interna. No sustituye documentos fiscales.</div></body></html>`;
+  vistaImpresion(`${d.tipoNombre} ${d.numero}`, d.cliente, doc, { ticket: true, wa: { tipo: d.tipoNombre, documento: d.numero, clienteId: d.clienteId,
+    mensaje: `Hola${d.cliente && !/CONSUMIDOR FINAL/i.test(d.cliente) ? ' ' + d.cliente : ''}. Le enviamos el comprobante de ${String(d.tipoNombre).toLowerCase()} ${d.numero} (nota ${d.nota}) de ${S.ini.empresa}.` } });
+}
+
+/** Pestaña de Notas: devoluciones, cambios y modificaciones. */
+async function ntPostventa() {
+  const f = S.fNotas;
+  $('#ntCont').innerHTML = `<div class="panel"><div class="fila-form"><label>Desde<input type="date" id="npD" value="${esc(f.desde)}"></label><label>Hasta<input type="date" id="npH" value="${esc(f.hasta)}"></label>
+    <button class="btn" id="npOk">${ico('buscar')} Filtrar</button></div></div><div id="npLista">${vacio('Cargando…', 'refrescar')}</div>`;
+  $('#npOk').onclick = () => { f.desde = $('#npD').value; f.hasta = $('#npH').value; ntPostventa(); };
+  let l;
+  try { l = await call('listarPostventa', { sede: S.sede, desde: f.desde, hasta: f.hasta }); } catch (e) { return fallo(e); }
+  if (S.vista !== 'notas') return;
+  $('#npLista').innerHTML = !l.length ? vacio('No hay devoluciones, cambios ni modificaciones en esas fechas.', 'refrescar') : `<div class="panel tabla-cont"><table><thead><tr><th>Número</th><th>Fecha</th><th>Tipo</th><th>Nota</th><th>Cliente</th>
+    <th class="num">Devuelto</th><th class="num">Entregado</th><th class="num">Diferencia</th><th>Dinero</th><th>Usuario</th></tr></thead><tbody>
+    ${l.map(d => `<tr class="clic" data-pv="${d.id}"><td class="mono">${esc(d.numero)}</td><td>${esc(d.fecha)}</td><td>${esc(d.tipoNombre)}</td><td class="mono"><a href="#" data-nota="${d.notaId}">${esc(d.nota)}</a></td><td>${esc(d.cliente)}</td>
+      <td class="num">$ ${usd(d.valorDevuelto)}</td><td class="num">${d.valorEntregado ? '$ ' + usd(d.valorEntregado) : '—'}</td><td class="num ${d.diferencia < 0 ? 'rojo' : ''}">$ ${usd(d.diferencia)}</td>
+      <td class="det">${[d.rebajaDeuda && 'deuda −' + usd(d.rebajaDeuda), d.saldoFavor && 'a favor ' + usd(d.saldoFavor), d.reintegro && 'reintegro ' + (d.reintegroMoneda === 'BS' ? bs(d.reintegroMonto) : '$ ' + usd(d.reintegroMonto)), d.cobrado && 'cobrado ' + usd(d.cobrado), d.aDeuda && 'a deuda ' + usd(d.aDeuda)].filter(Boolean).join(' · ') || '—'}</td>
+      <td>${esc(d.usuario)}${d.autorizo ? `<div class="det">${ico('llave')} ${esc(d.autorizo)}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+  $$('#npLista [data-nota]').forEach(a => a.onclick = e => { e.preventDefault(); e.stopPropagation(); detalleNota(Number(a.dataset.nota)); });
+  $$('#npLista [data-pv]').forEach(r => r.onclick = () => imprimirPostventa(Number(r.dataset.pv)));
+}
+
+/* ─────────── Garantías con proveedores ─────────── */
+const ESTADO_GAR = { PENDIENTE: 'Pendiente', ENVIADA: 'Enviada al proveedor', REPUESTA: 'Repuesta', NOTA_CREDITO: 'Nota de crédito', RECHAZADA: 'Rechazada' };
+
+async function vGarantias(v, estado) {
+  estado = estado === undefined ? (S.garEstado || 'ABIERTAS') : estado;
+  S.garEstado = estado;
+  v.innerHTML = `<div class="cabecera"><div><h2>Garantías</h2><small>Piezas dañadas que devolvieron los clientes, para reclamarlas al proveedor</small></div></div>
+    <div class="tabs">${[['ABIERTAS', 'Por resolver'], ['REPUESTA', 'Repuestas'], ['NOTA_CREDITO', 'Nota de crédito'], ['RECHAZADA', 'Rechazadas'], ['', 'Todas']].map(t => `<button data-t="${t[0]}" class="${estado === t[0] ? 'activo' : ''}">${t[1]}</button>`).join('')}</div>
+    <div id="gaLista">${vacio('Cargando…', 'escudo')}</div>`;
+  $$('.tabs button', v).forEach(b => b.onclick = () => vGarantias(v, b.dataset.t));
+  let l;
+  try { l = await call('listarGarantias', { estado }); } catch (e) { return fallo(e); }
+  if (S.vista !== 'garantias') return;
+  const porProv = {};
+  l.forEach(g => { (porProv[g.proveedor] = porProv[g.proveedor] || []).push(g); });
+  const costos = l.some(g => g.costo !== undefined);
+  $('#gaLista').innerHTML = !l.length ? vacio('No hay garantías en esta lista.', 'escudo') : Object.keys(porProv).sort().map(p => `<div class="panel" style="margin-bottom:12px"><h3>${provTag(p)} ${esc(p)} · ${porProv[p].reduce((s, g) => s + g.cantidad, 0)} und</h3>
+    <div class="tabla-cont"><table><thead><tr><th>Fecha</th><th>Tienda</th><th>Artículo</th><th class="num">Cant.</th>${costos ? '<th class="num">Costo</th>' : ''}<th>Documento</th><th>Estado</th><th>Observación</th><th></th></tr></thead><tbody>
+    ${porProv[p].map(g => `<tr><td>${esc(g.fecha)}</td><td>${esc(g.sede)}</td><td><span class="mono">${esc(g.codigoInterno)}</span> <span class="mono">${esc(g.codigoProveedor)}</span><div class="det">${esc(g.descripcion)}</div></td>
+      <td class="num">${g.cantidad}</td>${costos ? `<td class="num">$ ${usd(g.costo * g.cantidad)}</td>` : ''}<td class="mono">${esc(g.documento)}<div class="det">nota ${esc(g.nota)}</div></td>
+      <td>${esc(g.estadoNombre)}${g.resueltoPor ? `<div class="det">${esc(g.resueltoPor)} · ${esc(g.fechaResuelto)}</div>` : ''}${g.montoReconocido ? `<div class="det">$ ${usd(g.montoReconocido)}</div>` : ''}</td>
+      <td class="det">${esc(g.observacion)}</td><td>${['PENDIENTE', 'ENVIADA'].includes(g.estado) && puede('garantias') ? `<button class="btn chico primario" data-g="${g.id}">Actualizar</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`).join('');
+  $$('#gaLista [data-g]').forEach(b => b.onclick = () => dialogoGarantia(l.find(g => g.id === Number(b.dataset.g)), () => vGarantias(v, estado)));
+}
+
+function dialogoGarantia(g, alTerminar) {
+  const ops = [g.estado === 'PENDIENTE' && ['ENVIADA', 'Se envió al proveedor'], ['REPUESTA', 'El proveedor entregó otra pieza (entra al inventario)'], ['NOTA_CREDITO', 'El proveedor reconoce un monto'], ['RECHAZADA', 'El proveedor la rechazó (queda como pérdida)']].filter(Boolean);
+  abrirModal(`<h2>Garantía · ${esc(g.codigoInterno)}</h2><p class="sub">${esc(g.descripcion)} · ${g.cantidad} und · ${esc(g.proveedor)} · ${esc(g.documento)}</p>
+    <div class="lista-op" style="margin-top:10px">${ops.map(o => `<label class="chk"><input type="radio" name="gaE" value="${o[0]}"> ${o[1]}</label>`).join('<br>')}</div>
+    <label id="gaML" class="oculto" style="margin-top:8px">Monto reconocido $<input type="number" id="gaM" min="0" step="0.01"></label>
+    <label style="margin-top:8px">Observación<textarea id="gaO" rows="2"></textarea></label>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn" data-cerrar>Cancelar</button><button class="btn primario" id="gaOk">Guardar</button></div>`, 560);
+  $$('[name=gaE]').forEach(r => r.onchange = () => $('#gaML').classList.toggle('oculto', r.value !== 'NOTA_CREDITO' || !r.checked));
+  $('#gaOk').onclick = async () => {
+    const e = ($$('[name=gaE]').find(r => r.checked) || {}).value;
+    if (!e) return aviso('Elige qué pasó con la garantía.', 'error');
+    try { await conCarga(call('resolverGarantia', g.id, { estado: e, monto: $('#gaM').value, observacion: $('#gaO').value })); aviso('Garantía actualizada.', 'ok'); cerrarModal(); refrescarExistencias().catch(() => {}); alTerminar(); }
+    catch (err) { fallo(err); }
+  };
+}
+
+/* ─────────── Reportes ─────────── */
+function csvDescargar(nombre, filas) {
+  const txt = filas.map(f => f.map(c => { const s = c === undefined || c === null ? '' : String(c); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(';')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + txt], { type: 'text/csv;charset=utf-8' }));
+  a.download = nombre + '.csv'; document.body.appendChild(a); a.click(); a.remove();
+}
+const numCsv = n => (Number(n) || 0).toFixed(2).replace('.', ',');
+
+/* ───────────── v3.7: Excel (.xlsx) sin librerías: un ZIP sin comprimir con una hoja ───────────── */
+const CRC_TABLA = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(b) { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC_TABLA[(c ^ b[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function zipSinComprimir(archivos) {
+  const enc = new TextEncoder(), partes = [], central = [];
+  let pos = 0;
+  const u16 = n => [n & 255, (n >>> 8) & 255], u32 = n => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
+  archivos.forEach(([nombre, texto]) => {
+    const n = enc.encode(nombre), d = enc.encode(texto), crc = crc32(d);
+    const comun = [...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0x21), ...u32(crc), ...u32(d.length), ...u32(d.length), ...u16(n.length), ...u16(0)];
+    const local = Uint8Array.from([...u32(0x04034b50), ...comun]);
+    partes.push(local, n, d);
+    central.push(Uint8Array.from([...u32(0x02014b50), ...u16(20), ...comun, ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(pos)]), n);
+    pos += local.length + n.length + d.length;
+  });
+  const tamCentral = central.reduce((s, x) => s + x.length, 0);
+  const fin = Uint8Array.from([...u32(0x06054b50), ...u16(0), ...u16(0), ...u16(archivos.length), ...u16(archivos.length), ...u32(tamCentral), ...u32(pos), ...u16(0)]);
+  return new Blob([...partes, ...central, fin], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+/**
+ * Descarga un .xlsx de una hoja. filas: arreglo de filas; cada celda es texto, número o {v, b (negrita), m (formato 0,00)}.
+ * anchos: ancho de cada columna en caracteres (opcional).
+ */
+function descargarXlsx(nombre, filas, anchos) {
+  const x = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+  const col = i => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
+  const celdas = filas.map((f, r) => `<row r="${r + 1}">${f.map((c, i) => {
+    if (c === null || c === undefined || c === '') return '';
+    const o = typeof c === 'object' ? c : { v: c };
+    const ref = col(i) + (r + 1);
+    const st = o.b ? (o.m ? 3 : 1) : o.m ? 2 : 0;
+    return typeof o.v === 'number' && isFinite(o.v) ? `<c r="${ref}"${st ? ` s="${st}"` : ''}><v>${o.v}</v></c>`
+      : `<c r="${ref}" t="inlineStr"${st ? ` s="${st}"` : ''}><is><t xml:space="preserve">${x(o.v)}</t></is></c>`;
+  }).join('')}</row>`).join('');
+  const cols = anchos ? `<cols>${anchos.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>` : '';
+  const ns = 'http://schemas.openxmlformats.org/', hoja = (nombre.replace(/[\\\/?*\[\]:]/g, ' ').slice(0, 31) || 'Hoja1');
+  descargarBlob(nombre + '.xlsx', zipSinComprimir([
+    ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="${ns}package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`],
+    ['_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${ns}package/2006/relationships"><Relationship Id="rId1" Type="${ns}officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+    ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="${ns}spreadsheetml/2006/main" xmlns:r="${ns}officeDocument/2006/relationships"><sheets><sheet name="${x(hoja)}" sheetId="1" r:id="rId1"/></sheets></workbook>`],
+    ['xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${ns}package/2006/relationships"><Relationship Id="rId1" Type="${ns}officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${ns}officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
+    ['xl/styles.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="${ns}spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="164" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/></cellXfs></styleSheet>`],
+    ['xl/worksheets/sheet1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="${ns}spreadsheetml/2006/main">${cols}<sheetData>${celdas}</sheetData></worksheet>`],
+  ]));
+}
+function descargarBlob(nombre, blob) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+
+async function vReportes(v, tab) {
+  tab = tab || S.repTab || 'ventas';
+  S.repTab = tab;
+  const hoy = hoyISO();
+  S.fRep = S.fRep || { sede: S.ses.verOtras ? '' : S.sede, desde: hoy.slice(0, 8) + '01', hasta: hoy, agrupar: 'DIA', por: 'ARTICULO' };
+  const f = S.fRep;
+  f.porMv = f.porMv || 'ARTICULO'; f.orden = f.orden || 'UNIDADES'; f.periodo = f.periodo || hoy.slice(0, 7); f.anio = f.anio || hoy.slice(0, 4); f.vistaCierre = f.vistaCierre || 'MES';
+  const costos = puede('ver_costos');
+  const tabs = [['ventas', 'Ventas'], ['metodos', 'Métodos de pago'], costos && ['utilidad', 'Utilidad'], ['vendidos', 'Más vendidos'], ['inventario', 'Inventario'], ['traslados', 'Traslados'],
+    ['tiendas', 'Entre tiendas'], ['proveedores', 'Proveedores'], ['postventa', 'Devoluciones y pérdidas'], ['perdidas', 'Ventas perdidas'], ['pedidos', 'Efectividad de pedidos'], ['cierre', 'Cierre de mes y año']].filter(Boolean);
+  if (!tabs.some(t => t[0] === tab)) { tab = S.repTab = 'ventas'; }
+  const conFechas = !['inventario', 'cierre'].includes(tab), conSede = tab !== 'cierre';
+  const sel = (id, ops, val) => `<select id="${id}">${ops.map(a => `<option value="${a[0]}" ${val === a[0] ? 'selected' : ''}>${a[1]}</option>`).join('')}</select>`;
+  v.innerHTML = `<div class="cabecera"><div><h2>Reportes</h2><small>Montos en dólares · ventas netas de devoluciones y cambios · se imprimen en tamaño carta</small></div><div class="espacio"></div>
+      <button class="btn" id="rpCsv">${ico('libro')} Exportar CSV</button><button class="btn" id="rpPrn">${ico('imprimir')} Imprimir</button></div>
+    <div class="tabs">${tabs.map(t => `<button data-t="${t[0]}" class="${tab === t[0] ? 'activo' : ''}">${t[1]}</button>`).join('')}</div>
+    <div class="panel"><div class="fila-form">
+      ${conSede ? `<label>Tienda<select id="rfS">${S.ses.verOtras || misSedesPv().length > 1 ? '<option value="">Todas</option>' : ''}${misSedesPv().map(s => `<option value="${esc(s.codigo)}" ${f.sede === s.codigo ? 'selected' : ''}>${esc(s.codigo)} · ${esc(s.nombre)}</option>`).join('')}</select></label>` : ''}
+      ${conFechas ? `<label>Desde<input type="date" id="rfD" value="${esc(f.desde)}"></label><label>Hasta<input type="date" id="rfH" value="${esc(f.hasta)}"></label>` : ''}
+      ${tab === 'ventas' ? `<label>Agrupar por${sel('rfA', [['DIA', 'Día'], ['SEMANA', 'Semana'], ['MES', 'Mes'], ['ANIO', 'Año']], f.agrupar)}</label>` : ''}
+      ${tab === 'utilidad' ? `<label>Por${sel('rfP', [['ARTICULO', 'Artículo'], ['PROVEEDOR', 'Proveedor'], ['VENDEDOR', 'Vendedor']], f.por)}</label>` : ''}
+      ${tab === 'vendidos' ? `<label>Por${sel('rfM', [['ARTICULO', 'Artículo'], ['PROVEEDOR', 'Proveedor'], ['CATEGORIA', 'Categoría']], f.porMv)}</label><label>Ordenar por${sel('rfO', [['UNIDADES', 'Unidades'], ['VENTA', 'Venta $']], f.orden)}</label>` : ''}
+      ${tab === 'cierre' ? `<label>Resumen${sel('rfV', [['MES', 'Del mes'], ['ANIO', 'Del año']], f.vistaCierre)}</label>
+        ${f.vistaCierre === 'MES' ? `<label>Mes<input type="month" id="rfPe" value="${esc(f.periodo)}"></label>` : `<label>Año<input type="number" id="rfAn" min="2020" max="2100" value="${esc(f.anio)}" style="width:90px"></label>`}` : ''}
+      <button class="btn primario" id="rfOk">${ico('grafico')} Ver</button></div></div><div id="rpCont">${vacio('Cargando…', 'grafico')}</div>`;
+  $$('.tabs button', v).forEach(b => b.onclick = () => vReportes(v, b.dataset.t));
+  const leer = () => {
+    if ($('#rfS')) f.sede = $('#rfS').value;
+    if ($('#rfD')) { f.desde = $('#rfD').value; f.hasta = $('#rfH').value; }
+    if ($('#rfA')) f.agrupar = $('#rfA').value;
+    if ($('#rfP')) f.por = $('#rfP').value;
+    if ($('#rfM')) { f.porMv = $('#rfM').value; f.orden = $('#rfO').value; }
+    if ($('#rfV')) f.vistaCierre = $('#rfV').value;
+    if ($('#rfPe')) f.periodo = $('#rfPe').value || f.periodo;
+    if ($('#rfAn')) f.anio = $('#rfAn').value || f.anio;
+  };
+  $('#rfOk').onclick = () => { leer(); vReportes(v, tab); };
+  if ($('#rfV')) $('#rfV').onchange = () => { leer(); vReportes(v, tab); };
+  const defs = {
+    ventas: ['reporteVentas', repVentas], metodos: ['reporteMetodos', repMetodos], utilidad: ['reporteUtilidad', repUtilidad], postventa: ['reportePostventa', repPostventa],
+    perdidas: ['reporteVentasPerdidas', repPerdidas], inventario: ['reporteInventario', repInventario], traslados: ['reporteTraslados', repTraslados],
+    tiendas: ['reporteEntreTiendas', repEntreTiendas], proveedores: ['reporteProveedores', repProveedores], pedidos: ['reporteEfectividadPedidos', repEfectividadPedidos], vendidos: ['reporteMasVendidos', repMasVendidos],
+    cierre: f.vistaCierre === 'ANIO' ? ['resumenCierreAnual', repCierreAnual] : ['resumenCierreMes', repCierreMes],
+  };
+  const d = defs[tab];
+  const arg = tab === 'vendidos' ? Object.assign({}, f, { por: f.porMv, orden: f.orden }) : tab === 'cierre' ? (f.vistaCierre === 'ANIO' ? f.anio : f.periodo) : f;
+  let r;
+  try { r = await call(d[0], arg); } catch (e) { $('#rpCont').innerHTML = ''; return fallo(e); }
+  if (S.vista !== 'reportes' || S.repTab !== tab) return;
+  const rango = tab === 'inventario' ? 'existencia a hoy' : tab === 'cierre' ? (r.anio ? 'año ' + r.anio : mesTxtRep(r.periodo)) : `${r.desde} a ${r.hasta}`;
+  const titulo = `${tabs.find(t => t[0] === tab)[1]} · ${tab === 'cierre' ? 'todas las tiendas que puedes ver' : f.sede || 'todas las tiendas'} · ${rango}`;
+  const out = d[1](r, f);
+  $('#rpCont').innerHTML = out.html;
+  if (out.enlazar) out.enlazar($('#rpCont'));
+  $('#rpCsv').onclick = () => csvDescargar(`reporte-${tab}-${tab === 'cierre' ? (r.anio || r.periodo) : (r.desde || hoy) + '-' + (r.hasta || hoy)}`, out.csv);
+  $('#rpPrn').onclick = () => imprimirCarta(titulo, out.html);
+}
+
+/** Imprime un reporte en tamaño carta con el encabezado de la empresa. */
+function imprimirCarta(titulo, html) {
+  vistaImpresion('Reporte', titulo, `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(titulo)}</title><style>${ESTILO_DOC} @page{size:letter;margin:12mm} .num{text-align:right} .kpis{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:10px} .kpi{border:1px solid #c9ced6;border-radius:8px;padding:6px 10px;min-width:120px} .kpi .t{font-size:11px;color:#555} .kpi .var{font-size:10px;color:#666} .det{color:#666;font-size:11px} .rojo{color:#b00} .verde-t{color:#15803d} .panel{margin-bottom:10px} h3{margin:10px 0 4px;font-size:14px} .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px} svg text{font-family:Arial} .fila-grupo td{background:#f1f4f9;font-weight:600}</style></head><body>
+    <div class="cab"><div><h1>${esc(S.ini.empresa || 'Repuestos Chinos')}</h1><div>${esc(titulo)}</div></div><div>${esc(new Date().toLocaleString('es-VE'))}</div></div>${html.replace(/<button[^>]*>.*?<\/button>/g, '')}</body></html>`);
+}
+const mesTxtRep = p => { const m = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre']; return p ? m[Number(p.slice(5, 7)) - 1] + ' ' + p.slice(0, 4) : ''; };
+
+function repVentas(r) {
+  const t = r.totales, sedes = r.sedes, u = r.verUtilidad;
+  const max = Math.max(1, ...r.filas.map(x => Math.abs(x.neto)));
+  const html = `<div class="kpis" style="margin-bottom:12px">
+      <div class="kpi mini"><div class="t">Venta neta</div><b>$ ${usd(t.neto)}</b><div class="var">${t.notas} notas · bruto $ ${usd(t.bruto)}</div></div>
+      <div class="kpi mini ambar"><div class="t">Devoluciones y cambios</div><b>$ ${usd(t.ajustes)}</b><div class="var">${t.devoluciones} documentos</div></div>
+      <div class="kpi mini"><div class="t">Vendido a crédito</div><b>$ ${usd(t.credito)}</b><div class="var">incluido en la venta · por cobrar $ ${usd(t.porCobrar)}</div></div>
+      <div class="kpi mini"><div class="t">Cobrado en divisas</div><b>${usd(t.pctDivisas, 1)} %</b><div class="var">$ ${usd(t.divisas)} a Precio 1</div></div>
+      ${u ? `<div class="kpi mini verde"><div class="t">Utilidad real</div><b>$ ${usd(t.utilidad)}</b><div class="var">${usd(t.margen, 1)} % de margen</div></div>` : ''}</div>
+    ${sedes.length > 1 ? `<div class="panel" style="margin-bottom:12px"><h3>Comparación entre tiendas</h3><table><tbody>${sedes.map(s => `<tr><td>${esc(s)}</td><td style="width:60%"><div style="height:10px;border-radius:5px;background:var(--primario);width:${Math.max(0, (t.porSede[s] || 0) / Math.max(...sedes.map(x => t.porSede[x] || 0), 1) * 100)}%"></div></td><td class="num">$ ${usd(t.porSede[s] || 0)}</td><td class="num det">${t.neto ? usd((t.porSede[s] || 0) / t.neto * 100, 1) : 0} %</td></tr>`).join('')}</tbody></table></div>` : ''}
+    <div class="panel tabla-cont"><table><thead><tr><th>Período</th><th class="num">Notas</th><th class="num">Bruto</th><th class="num">Devol./cambios</th><th class="num">Neto</th><th></th><th class="num">A crédito</th><th class="num">% divisas</th>${sedes.length > 1 ? sedes.map(s => `<th class="num">${esc(s)}</th>`).join('') : ''}${u ? '<th class="num">Utilidad</th>' : ''}</tr></thead><tbody>
+    ${r.filas.map(x => `<tr><td class="mono">${esc(x.periodo)}</td><td class="num">${x.notas}</td><td class="num">$ ${usd(x.bruto)}</td><td class="num ${x.ajustes < 0 ? 'rojo' : ''}">${x.ajustes ? '$ ' + usd(x.ajustes) : '—'}</td><td class="num"><b>$ ${usd(x.neto)}</b></td>
+      <td style="width:120px"><div style="height:8px;border-radius:4px;background:var(--primario);width:${Math.max(0, x.neto / max * 100)}%"></div></td><td class="num">${x.credito ? '$ ' + usd(x.credito) : '—'}</td><td class="num">${usd(x.pctDivisas, 1)} %</td>
+      ${sedes.length > 1 ? sedes.map(s => `<td class="num">${x.porSede[s] ? usd(x.porSede[s]) : '—'}</td>`).join('') : ''}${u ? `<td class="num">$ ${usd(x.utilidad)}</td>` : ''}</tr>`).join('') || '<tr><td colspan="10" class="det">Sin ventas en esas fechas.</td></tr>'}</tbody></table></div>`;
+  const csv = [['Periodo', 'Notas', 'Bruto', 'Devoluciones y cambios', 'Neto', 'A credito', '% divisas'].concat(sedes.length > 1 ? sedes : [], u ? ['Utilidad'] : [])]
+    .concat(r.filas.map(x => [x.periodo, x.notas, numCsv(x.bruto), numCsv(x.ajustes), numCsv(x.neto), numCsv(x.credito), numCsv(x.pctDivisas)].concat(sedes.length > 1 ? sedes.map(s => numCsv(x.porSede[s])) : [], u ? [numCsv(x.utilidad)] : [])));
+  return { html, csv };
+}
+
+/** Artículos pedidos sin existencia (botón Solicitar del punto de venta): ayuda a decidir qué comprar. */
+function repPerdidas(r) {
+  const f = r.filas;
+  // v3.7: veces pedido y última fecha de cada tienda, en columnas; los repuestos que no están en el catálogo van con su texto.
+  const orden = tiendas();
+  const sedes = [...new Set(f.flatMap(x => Object.keys(x.porSede || {})))].sort((a, b) => (orden.indexOf(a) + 1 || 99) - (orden.indexOf(b) + 1 || 99));
+  const dia = t => String(t || '').split(' ')[0];
+  const noReg = f.filter(x => !x.registrado).length;
+  const html = `<div class="kpis" style="margin-bottom:12px"><div class="kpi mini ambar"><div class="t">Veces pedido sin poder vender</div><b>${f.reduce((a, x) => a + x.veces, 0)}</b><div class="var">${f.length} repuestos · ${f.reduce((a, x) => a + x.unidades, 0)} unidades</div></div>
+      <div class="kpi mini"><div class="t">No están en el catálogo</div><b>${noReg}</b><div class="var">para evaluar en los próximos pedidos</div></div></div>
+    <div class="panel tabla-cont"><table><thead><tr><th>Artículo</th><th>Descripción</th><th class="num">Veces</th><th class="num">Und</th>
+      ${sedes.map(s => `<th class="num" title="Veces pedido en ${esc(s)} y última fecha">${esc(s)}</th>`).join('')}<th>Existencia hoy</th><th>Última</th><th>Clientes</th></tr></thead><tbody>
+    ${f.map(x => `<tr><td>${x.registrado ? `<span class="mono">${esc(x.codigoInterno)}</span>${x.proveedor ? ' ' + provTag(x.proveedor) : ''} <span class="mono det">${esc(x.codigoProveedor)}</span>`
+        : `<span class="est PENDIENTE">No registrado</span>${x.referencia ? `<div class="mono det">Ref. ${esc(x.referencia)}</div>` : ''}`}</td>
+      <td>${esc(x.descripcion)}${x.vehiculo ? `<div class="det">${esc(x.vehiculo)}</div>` : ''}</td><td class="num"><b>${x.veces}</b></td><td class="num">${x.unidades}</td>
+      ${sedes.map(s => { const p = (x.porSede || {})[s]; return p ? `<td class="num"><b>${p.veces}</b><div class="det">${esc(dia(p.ultima))}</div></td>` : '<td class="num det">—</td>'; }).join('')}
+      <td class="det">${x.registrado ? Object.keys(x.existencia).map(s => `${esc(s)} ${x.existencia[s]}`).join(' · ') : '—'}</td><td class="det">${esc(dia(x.ultima))}</td><td class="det">${esc(x.clientes.join(', '))}</td></tr>`).join('')
+      || `<tr><td colspan="${7 + sedes.length}" class="det">Sin solicitudes en esas fechas.</td></tr>`}</tbody></table></div>`;
+  const csv = [['Codigo interno', 'Proveedor', 'Codigo proveedor', 'Referencia', 'Descripcion', 'Vehiculo', 'Veces', 'Unidades']
+      .concat(sedes.flatMap(s => [s + ' veces', s + ' ultima'])).concat(['Ultima', 'Clientes'])]
+    .concat(f.map(x => [x.registrado ? x.codigoInterno : 'NO REGISTRADO', x.proveedor, x.codigoProveedor, x.referencia, x.descripcion, x.vehiculo, x.veces, x.unidades]
+      .concat(sedes.flatMap(s => { const p = (x.porSede || {})[s]; return p ? [p.veces, dia(p.ultima)] : [0, '']; })).concat([dia(x.ultima), x.clientes.join(' / ')])));
+  return { html, csv };
+}
+
+function repMetodos(r) {
+  const TIPO = { VENTA: 'Ventas', ABONO: 'Abonos', ANTICIPO: 'Anticipos', DIFERENCIA: 'Diferencias de cambios' };
+  const s = r.salidas;
+  const html = `<div class="kpis" style="margin-bottom:12px"><div class="kpi mini"><div class="t">Entró en total</div><b>$ ${usd(r.total)}</b><div class="var">${r.metodos.reduce((a, m) => a + m.n, 0)} pagos</div></div>
+      <div class="kpi mini ambar"><div class="t">Salió de las cajas</div><b>$ ${usd(s.egresos.USD + s.devoluciones.USD + s.vueltos.USD)}</b><div class="var">${bs(s.egresos.BS + s.devoluciones.BS + s.vueltos.BS)}</div></div></div>
+    <div class="panel tabla-cont"><table><thead><tr><th>Método</th><th class="num">Pagos</th><th class="num">Monto</th><th class="num">En $</th><th></th><th class="num">%</th><th>Origen</th></tr></thead><tbody>
+    ${r.metodos.map(m => `<tr><td><b>${esc(m.nombre)}</b><div class="det">${m.grupo === 'BS' ? 'Bolívares' : 'Divisas'}</div></td><td class="num">${m.n}</td><td class="num">${m.moneda === 'BS' ? bs(m.monto) : '$ ' + usd(m.monto)}</td><td class="num"><b>$ ${usd(m.usd)}</b></td>
+      <td style="width:140px"><div style="height:8px;border-radius:4px;background:var(--primario);width:${m.pct}%"></div></td><td class="num">${usd(m.pct, 1)} %</td>
+      <td class="det">${Object.keys(m.porTipo).map(t => `${TIPO[t] || t} $ ${usd(m.porTipo[t])}`).join(' · ')}</td></tr>`).join('') || '<tr><td colspan="7" class="det">Sin pagos en esas fechas.</td></tr>'}</tbody></table></div>
+    <div class="panel" style="margin-top:12px"><h3>Salidas de efectivo de las cajas</h3><table><thead><tr><th></th><th class="num">Dólares</th><th class="num">Bolívares</th></tr></thead><tbody>
+      <tr><td>Vueltos entregados</td><td class="num">$ ${usd(s.vueltos.USD)}</td><td class="num">${bs(s.vueltos.BS)}</td></tr>
+      <tr><td>Egresos de caja</td><td class="num">$ ${usd(s.egresos.USD)}</td><td class="num">${bs(s.egresos.BS)}</td></tr>
+      <tr><td>Reintegros a clientes (anulaciones y devoluciones)</td><td class="num">$ ${usd(s.devoluciones.USD)}</td><td class="num">${bs(s.devoluciones.BS)}</td></tr></tbody></table></div>`;
+  const csv = [['Metodo', 'Grupo', 'Pagos', 'Monto', 'Moneda', 'En USD', '%']].concat(r.metodos.map(m => [m.nombre, m.grupo, m.n, numCsv(m.monto), m.moneda, numCsv(m.usd), numCsv(m.pct)]))
+    .concat([[], ['Salidas', '', '', 'USD', '', 'BS'], ['Vueltos', '', '', numCsv(s.vueltos.USD), '', numCsv(s.vueltos.BS)], ['Egresos', '', '', numCsv(s.egresos.USD), '', numCsv(s.egresos.BS)], ['Reintegros', '', '', numCsv(s.devoluciones.USD), '', numCsv(s.devoluciones.BS)]]);
+  return { html, csv };
+}
+
+function repUtilidad(r) {
+  const t = r.totales, art = r.por === 'ARTICULO';
+  const nom = x => art ? `<span class="mono">${esc(x.codigoInterno)}</span> ${provTag(x.proveedor)} <span class="mono">${esc(x.codigoProveedor)}</span><div class="det">${esc(x.descripcion)}</div>` : (r.por === 'PROVEEDOR' ? provTag(x.clave) + ' ' : '') + esc(x.clave);
+  const html = `<div class="kpis" style="margin-bottom:12px"><div class="kpi mini"><div class="t">Venta</div><b>$ ${usd(t.venta)}</b><div class="var">${t.unidades} unidades</div></div>
+      <div class="kpi mini"><div class="t">Costo</div><b>$ ${usd(t.costo)}</b></div><div class="kpi mini verde"><div class="t">Utilidad</div><b>$ ${usd(t.utilidad)}</b><div class="var">${usd(t.margen, 1)} % de margen</div></div></div>
+    <div class="panel tabla-cont"><table><thead><tr><th>${{ ARTICULO: 'Artículo', PROVEEDOR: 'Proveedor', VENDEDOR: 'Vendedor' }[r.por]}</th><th class="num">Unidades</th><th class="num">Notas</th><th class="num">Venta</th><th class="num">Costo</th><th class="num">Utilidad</th><th class="num">Margen</th></tr></thead><tbody>
+    ${r.filas.map(x => `<tr><td>${nom(x)}</td><td class="num">${x.unidades}</td><td class="num">${x.notas}</td><td class="num">$ ${usd(x.venta)}</td><td class="num">$ ${usd(x.costo)}</td><td class="num"><b class="${x.utilidad < 0 ? 'rojo' : ''}">$ ${usd(x.utilidad)}</b></td><td class="num">${usd(x.margen, 1)} %</td></tr>`).join('') || '<tr><td colspan="7" class="det">Sin ventas en esas fechas.</td></tr>'}</tbody></table>
+    ${r.total > r.filas.length ? `<div class="det" style="margin-top:6px">Se muestran los ${r.filas.length} primeros de ${r.total}. El CSV trae los mostrados.</div>` : ''}</div>`;
+  const csv = [art ? ['Codigo interno', 'Proveedor', 'Codigo proveedor', 'Descripcion', 'Unidades', 'Notas', 'Venta', 'Costo', 'Utilidad', 'Margen %'] : [r.por, 'Unidades', 'Notas', 'Venta', 'Costo', 'Utilidad', 'Margen %']]
+    .concat(r.filas.map(x => (art ? [x.codigoInterno, x.proveedor, x.codigoProveedor, x.descripcion] : [x.clave]).concat([x.unidades, x.notas, numCsv(x.venta), numCsv(x.costo), numCsv(x.utilidad), numCsv(x.margen)])));
+  return { html, csv };
+}
+
+function repPostventa(r) {
+  const g = r.garantias, c = r.verCostos;
+  const html = `<div class="kpis" style="margin-bottom:12px">${r.porTipo.map(t => `<div class="kpi mini"><div class="t">${esc(t.nombre)}</div><b>${t.n}</b><div class="var">devuelto $ ${usd(t.devuelto)}${t.entregado ? ' · entregado $ ' + usd(t.entregado) : ''}</div></div>`).join('') || '<div class="kpi mini"><div class="t">Devoluciones</div><b>0</b></div>'}
+      ${c ? `<div class="kpi mini rojo"><div class="t">Pérdidas</div><b>$ ${usd(r.totalPerdidas)}</b><div class="var">al costo</div></div>` : ''}
+      <div class="kpi mini ambar"><div class="t">Garantías por resolver</div><b>${g.abiertas}</b><div class="var">${g.unidadesAbiertas} und${c ? ' · $ ' + usd(g.costoAbiertas) : ''}</div></div>
+      <div class="kpi mini verde"><div class="t">Garantías recuperadas</div><b>${g.repuestas}</b><div class="var">repuestas · $ ${usd(g.reconocido)} en notas de crédito</div></div></div>
+    <div class="panel" style="margin-bottom:12px"><h3>Piezas devueltas por destino</h3><div class="det">Al inventario: <b>${r.destinos.INVENTARIO || 0}</b> · a pérdida: <b>${r.destinos.PERDIDA || 0}</b> · a garantía: <b>${r.destinos.GARANTIA || 0}</b></div></div>
+    <div class="panel tabla-cont" style="margin-bottom:12px"><h3>Pérdidas</h3><table><thead><tr><th>Fecha</th><th>Tienda</th><th>Origen</th><th>Documento</th><th>Detalle</th><th class="num">Cant.</th>${c ? '<th class="num">Costo</th>' : ''}</tr></thead><tbody>
+      ${r.perdidas.map(p => `<tr><td>${esc(p.fecha)}</td><td>${esc(p.sede)}</td><td>${esc(p.origen)}</td><td class="mono">${esc(p.documento)}</td><td class="det">${esc(p.detalle)}</td><td class="num">${p.cantidad === null ? '—' : p.cantidad}</td>${c ? `<td class="num">$ ${usd(p.costo)}</td>` : ''}</tr>`).join('') || '<tr><td colspan="7" class="det">Sin pérdidas en esas fechas.</td></tr>'}</tbody></table></div>
+    <div class="panel tabla-cont"><h3>Documentos</h3><table><thead><tr><th>Número</th><th>Fecha</th><th>Tipo</th><th>Nota</th><th>Cliente</th><th class="num">Diferencia</th><th>Motivo</th><th>Usuario</th></tr></thead><tbody>
+      ${r.documentos.map(d => `<tr><td class="mono">${esc(d.numero)}</td><td>${esc(d.fecha)}</td><td>${esc(d.tipoNombre)}</td><td class="mono">${esc(d.nota)}</td><td>${esc(d.cliente)}</td><td class="num">$ ${usd(d.diferencia)}</td><td class="det">${esc(d.motivo)}</td><td>${esc(d.usuario)}${d.autorizo ? ' · ' + esc(d.autorizo) : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="det">Sin documentos.</td></tr>'}</tbody></table></div>`;
+  const csv = [['Numero', 'Fecha', 'Tienda', 'Tipo', 'Nota', 'Cliente', 'Devuelto', 'Entregado', 'Diferencia', 'Rebaja deuda', 'Saldo a favor', 'Reintegro USD', 'Motivo', 'Usuario', 'Autorizo']]
+    .concat(r.documentos.map(d => [d.numero, d.fecha, d.sede, d.tipoNombre, d.nota, d.cliente, numCsv(d.valorDevuelto), numCsv(d.valorEntregado), numCsv(d.diferencia), numCsv(d.rebajaDeuda), numCsv(d.saldoFavor), numCsv(d.reintegro), d.motivo, d.usuario, d.autorizo]))
+    .concat([[], ['Perdidas'], ['Fecha', 'Tienda', 'Origen', 'Documento', 'Detalle', 'Cantidad', c ? 'Costo' : '']]).concat(r.perdidas.map(p => [p.fecha, p.sede, p.origen, p.documento, p.detalle, p.cantidad, c ? numCsv(p.costo) : '']));
+  return { html, csv };
+}
+</script>

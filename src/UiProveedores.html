@@ -1,0 +1,696 @@
+<script>
+/* ERP Repuestos Chinos v3.1 — Cuentas por pagar (cuenta corriente por zona), pagos repartidos, conciliación,
+   estado de cuenta, importación del histórico, listas de precios y pedidos a proveedores. */
+'use strict';
+
+const ALERTA_CXP = { OK: '✔ OK', VENCIDO: 'Vencido', POR_VENCER: 'Por vencer', PENDIENTE: 'Pendiente', SIN_FECHA: 'Sin fecha', ANULADO: 'Anulado' };
+const TIPO_MOV_TXT = { FACTURA: 'Factura', NOTA: 'Nota', NOTA_DEBITO: 'Nota de débito', AJUSTE: 'Ajuste', SALDO_INICIAL: 'Saldo inicial', PAGO: 'Pago', NOTA_CREDITO: 'Nota de crédito', DESCUENTO: 'Descuento' };
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const mesTxt = k => k === '0000-00' ? 'Sin fecha' : `${MESES[Number(k.slice(5, 7)) - 1]} ${k.slice(0, 4)}`;
+
+async function datosCxpUi(forzar) {
+  if (!S.dcxp || forzar) S.dcxp = await call('datosCxp');
+  if (!S.cxZona || !S.dcxp.zonas.some(z => z.codigo === S.cxZona)) {
+    const mia = S.dcxp.zonas.find(z => z.sedes.includes(S.sede));
+    S.cxZona = (mia || S.dcxp.zonas[0] || {}).codigo || '';
+  }
+  return S.dcxp;
+}
+const zonaNombre = c => ((S.dcxp && S.dcxp.zonas.find(z => z.codigo === c)) || { nombre: c }).nombre;
+const provChip = (nombre, color) => `<span class="prov-chip" style="--c:${esc(color || colorProv(nombre))}"><i></i>${esc(nombre)}</span>`;
+
+/* ─────────── Cuentas por pagar ─────────── */
+async function vCxp(v, tab) {
+  tab = tab || S.cxTab || 'resumen';
+  if (tab === 'importar' && !puede('config')) tab = 'resumen';
+  S.cxTab = tab;
+  let d;
+  try { d = await conCarga(datosCxpUi()); } catch (e) { return fallo(e); }
+  const tabs = [['resumen', 'Resumen por proveedor'], ['movs', 'Movimientos'], ['conc', 'Conciliación mensual'], puede('config') && ['importar', 'Importar histórico']].filter(Boolean);
+  v.innerHTML = `<div class="cabecera"><div><h2>Cuentas por pagar</h2><small>Cuenta corriente de cada proveedor por zona, en dólares. Los pagos se aplican de la factura más antigua a la más nueva.</small></div>
+      <div class="espacio"></div>
+      <div class="segmento" id="cxZonas">${d.zonas.map(z => `<button data-z="${esc(z.codigo)}" class="${z.codigo === S.cxZona ? 'activo' : ''}" title="${esc(z.sedes.join(' + '))}">${esc(z.nombre)}</button>`).join('')}</div>
+      <button class="btn verde" id="cxPagar">${ico('dolar')} Registrar pago</button><button class="btn" id="cxOtro">Nota de crédito / débito</button></div>
+    <div class="tabs">${tabs.map(t => `<button data-t="${t[0]}" class="${tab === t[0] ? 'activo' : ''}">${t[1]}</button>`).join('')}</div><div id="cxCont"></div>`;
+  $$('#cxZonas button').forEach(b => b.onclick = () => { S.cxZona = b.dataset.z; vCxp(v, tab); });
+  $$('.tabs button', v).forEach(b => b.onclick = () => vCxp(v, b.dataset.t));
+  const recargar = () => vCxp(v, S.cxTab);
+  $('#cxPagar').onclick = () => dialogoAbono({ zona: S.cxZona, tipo: 'PAGO' }, recargar);
+  $('#cxOtro').onclick = () => dialogoOtroMovCxp({ zona: S.cxZona }, recargar);
+  ({ resumen: cxResumen, movs: cxMovimientos, conc: cxConciliacion, importar: cxImportar })[tab](recargar);
+}
+
+async function cxResumen(recargar) {
+  let r;
+  try { r = await conCarga(call('resumenCxp', { zona: S.cxZona })); } catch (e) { return fallo(e); }
+  const t = r.totales;
+  $('#cxCont').innerHTML = `<div class="kpis">
+      <div class="kpi"><div class="t">Deuda con proveedores ${ico('cartera')}</div><b>$ ${usd(t.saldo)}</b><div class="var">${t.proveedores} proveedores · ${esc(zonaNombre(S.cxZona))}</div></div>
+      <div class="kpi ${t.vencido ? 'rojo' : ''}"><div class="t">Vencido ${ico('alerta')}</div><b>$ ${usd(t.vencido)}</b></div>
+      <div class="kpi ambar"><div class="t">Vence en ${S.dcxp.porVencer} días ${ico('calendario')}</div><b>$ ${usd(t.porVencer)}</b></div>
+      <div class="kpi"><div class="t">Saldo a favor ${ico('check')}</div><b>$ ${usd(t.aFavor)}</b><div class="var">anticipos y pagos de más</div></div></div>
+    ${!r.filas.length ? vacio('No hay saldos con proveedores en esta zona.', 'check') : `<div class="tabla-cont"><table><thead><tr><th>Proveedor</th><th class="num">Compras $</th><th class="num">Pagos $</th>
+      <th class="num">Saldo $</th><th class="num">Vencido</th><th class="num">Por vencer</th><th>Próximo vencimiento</th><th>Último pago</th><th></th></tr></thead><tbody>
+    ${r.filas.map(x => `<tr><td>${provChip(x.proveedor, x.color)}<div class="det">${x.abiertos} documentos abiertos${x.sinConciliar ? ` · ${x.sinConciliar} sin tildar` : ''}</div></td>
+      <td class="num">${usd(x.compras)}</td><td class="num">${usd(x.pagos)}</td>
+      <td class="num"><b class="${x.saldo < 0 ? 'azul' : ''}">${x.saldo < 0 ? 'A favor ' + usd(-x.saldo) : usd(x.saldo)}</b></td>
+      <td class="num ${x.vencido ? 'rojo' : ''}">${x.vencido ? usd(x.vencido) : ''}</td><td class="num">${x.porVencer ? usd(x.porVencer) : ''}</td>
+      <td>${x.proximo ? esc(x.proximo.split('-').reverse().join('/')) : '<span class="det">—</span>'}</td>
+      <td>${x.ultimoPago ? `${esc(x.ultimoPago.split('-').reverse().join('/'))}<div class="det">$ ${usd(x.ultimoMonto)}</div>` : '<span class="det">—</span>'}</td>
+      <td style="white-space:nowrap"><button class="btn chico verde" data-pg="${esc(x.proveedor)}">Pagar</button><button class="btn chico" data-ec="${esc(x.proveedor)}">Estado de cuenta</button></td></tr>`).join('')}</tbody></table></div>`}`;
+  $$('#cxCont [data-pg]').forEach(b => b.onclick = () => dialogoAbono({ zona: S.cxZona, proveedor: b.dataset.pg, tipo: 'PAGO' }, recargar));
+  $$('#cxCont [data-ec]').forEach(b => b.onclick = () => estadoCuentaDlg(S.cxZona, b.dataset.ec));
+}
+
+/** Reporte de movimientos: filtros, semáforo y tilde de conciliado (como la pestaña "Reporte Proveedores"). */
+async function cxMovimientos(recargar) {
+  const f = S.cxFiltro = S.cxFiltro || { proveedor: '', clase: '', tipo: '', texto: '', desde: '', hasta: '', alerta: '', montoMin: '', conciliado: '', anulados: false };
+  const provs = S.dcxp.proveedores;
+  $('#cxCont').innerHTML = `<div class="panel"><div class="fila-form">
+      <label style="flex:2">Proveedor<select id="mfP"><option value="">Todos</option>${provs.map(p => `<option ${p.nombre === f.proveedor ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}</select></label>
+      <label>Movimiento<select id="mfC"><option value="">Compras y pagos</option><option value="C" ${f.clase === 'C' ? 'selected' : ''}>Solo compras (cargos)</option><option value="A" ${f.clase === 'A' ? 'selected' : ''}>Solo pagos (abonos)</option></select></label>
+      <label>Tipo<select id="mfT"><option value="">Todos</option>${Object.entries(TIPO_MOV_TXT).map(([k, t]) => `<option value="${k}" ${k === f.tipo ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label>Alerta<select id="mfA"><option value="">Todas</option>${['OK', 'VENCIDO', 'POR_VENCER', 'PENDIENTE', 'SIN_FECHA'].map(k => `<option value="${k}" ${k === f.alerta ? 'selected' : ''}>${ALERTA_CXP[k]}</option>`).join('')}</select></label>
+      <label>Conciliado<select id="mfK"><option value="">Todos</option><option value="SI" ${f.conciliado === 'SI' ? 'selected' : ''}>Tildados</option><option value="NO" ${f.conciliado === 'NO' ? 'selected' : ''}>Sin tildar</option></select></label></div>
+    <div class="fila-form" style="margin-top:8px"><label style="flex:2">Documento, referencia u observación<input id="mfX" value="${esc(f.texto)}"></label>
+      <label>Desde<input type="date" id="mfD" value="${esc(f.desde)}"></label><label>Hasta<input type="date" id="mfH" value="${esc(f.hasta)}"></label>
+      <label>Monto desde $<input type="number" id="mfM" min="0" step="0.01" value="${esc(f.montoMin)}"></label>
+      <label style="flex-direction:row;align-items:center;gap:6px;white-space:nowrap"><input type="checkbox" id="mfN" ${f.anulados ? 'checked' : ''}> Ver anulados</label>
+      <button class="btn primario" id="mfIr">Filtrar</button><button class="btn" id="mfCsv">${ico('libro')} CSV</button></div></div><div id="mfRes"></div>`;
+  let datos = null, pag = 0;
+  const leer = () => Object.assign(f, { proveedor: $('#mfP').value, clase: $('#mfC').value, tipo: $('#mfT').value, alerta: $('#mfA').value, conciliado: $('#mfK').value,
+    texto: $('#mfX').value, desde: $('#mfD').value, hasta: $('#mfH').value, montoMin: $('#mfM').value, anulados: $('#mfN').checked });
+  const pintar = () => {
+    const r = datos, k = r.kpis, POR = 100, pags = Math.max(1, Math.ceil(r.filas.length / POR));
+    pag = Math.min(pag, pags - 1);
+    const vista = r.filas.slice(pag * POR, (pag + 1) * POR);
+    $('#mfRes').innerHTML = `<div class="kpis"><div class="kpi"><div class="t">Total compras</div><b>$ ${usd(k.compras)}</b></div><div class="kpi"><div class="t">Total pagos</div><b class="verde">$ ${usd(k.pagos)}</b></div>
+        <div class="kpi ${k.saldo > 0.01 ? 'rojo' : ''}"><div class="t">Saldo pendiente</div><b>$ ${usd(k.saldo)}</b></div><div class="kpi"><div class="t">% cobertura</div><b>${usd(k.cobertura, 1)} %</b></div></div>
+      ${!r.filas.length ? vacio('No hay movimientos con ese filtro.', 'buscar') : `<div class="tabla-cont"><table class="tabla-cxp"><thead><tr><th title="Conciliado">✔</th><th>Fecha</th><th>Proveedor</th><th>Tipo · documento</th>
+        <th class="num">Compra $</th><th class="num">Pago $</th><th>Vence</th><th>Cuenta / tasa</th><th class="num">Bs</th><th class="num">Dif. BCV</th><th>Alerta</th><th></th></tr></thead><tbody>
+      ${vista.map(o => `<tr class="${o.conciliado ? 'tildado' : ''} ${o.estado === 'ANULADO' ? 'anulado' : ''}">
+        <td><input type="checkbox" data-tk="${o.clase}:${o.id}" ${o.conciliado ? 'checked' : ''} ${o.estado === 'ANULADO' ? 'disabled' : ''}></td>
+        <td>${esc(o.fecha)}</td><td>${provTag(o.proveedor)}</td>
+        <td>${TIPO_MOV_TXT[o.tipo] || esc(o.tipo)} <span class="mono">${esc(o.numero || '')} ${esc(o.documento)}</span>${o.observacion ? `<div class="det">${esc(o.observacion)}</div>` : ''}</td>
+        <td class="num">${o.clase === 'C' ? `<b>${usd(o.monto)}</b>${o.saldo > 0.009 && o.saldo < o.monto - 0.009 ? `<div class="det">debe ${usd(o.saldo)}</div>` : ''}` : ''}</td>
+        <td class="num verde">${o.clase === 'A' ? `<b>${usd(o.monto)}</b>${o.sinAplicar > 0.009 ? `<div class="det">a favor ${usd(o.sinAplicar)}</div>` : ''}` : ''}</td>
+        <td>${o.clase === 'C' ? esc(o.vence) || '<span class="det">—</span>' : ''}${o.clase === 'C' && o.diasParaVencer !== null && o.diasParaVencer !== undefined ? `<div class="det ${o.diasParaVencer < 0 ? 'error' : ''}">${o.diasParaVencer < 0 ? `hace ${-o.diasParaVencer} d` : `en ${o.diasParaVencer} d`}</div>` : ''}</td>
+        <td>${o.clase === 'A' ? `${esc(o.cuenta)}${o.moneda === 'BS' ? `<div class="det">tasa ${usd(o.tasa, 2)} · BCV ${usd(o.bcv, 2)}</div>` : ''}` : ''}</td>
+        <td class="num">${o.moneda === 'BS' ? usd(o.montoMoneda) : ''}</td><td class="num">${o.clase === 'A' && o.diferencia ? usd(o.diferencia) : ''}</td>
+        <td><span class="est ${o.alerta}">${ALERTA_CXP[o.alerta] || ''}</span></td>
+        <td><button class="btn chico" data-mv="${o.clase}:${o.id}">Ver</button></td></tr>`).join('')}</tbody></table></div>
+      ${pags > 1 ? `<div class="paginacion"><button class="btn chico" id="mfAnt" ${pag ? '' : 'disabled'}>‹ Anterior</button><span>Página ${pag + 1} de ${pags} · ${r.filas.length} movimientos</span><button class="btn chico" id="mfSig" ${pag < pags - 1 ? '' : 'disabled'}>Siguiente ›</button></div>` : ''}`}`;
+    if ($('#mfAnt')) { $('#mfAnt').onclick = () => { pag--; pintar(); }; $('#mfSig').onclick = () => { pag++; pintar(); }; }
+    $$('#mfRes [data-tk]').forEach(c => c.onchange = async () => {
+      const [clase, id] = c.dataset.tk.split(':');
+      try { await call('conciliarMovimientosCxp', [{ clase, id: Number(id), conciliado: c.checked }]); c.closest('tr').classList.toggle('tildado', c.checked);
+        const o = datos.filas.find(x => x.clase === clase && x.id === Number(id)); if (o) o.conciliado = c.checked; } catch (e) { c.checked = !c.checked; fallo(e); }
+    });
+    $$('#mfRes [data-mv]').forEach(b => b.onclick = () => { const [clase, id] = b.dataset.mv.split(':'); detalleMovCxp(clase, Number(id), cargar); });
+  };
+  const cargar = async () => {
+    leer();
+    try { datos = await conCarga(call('reporteCxp', Object.assign({ zona: S.cxZona }, f))); pintar(); } catch (e) { fallo(e); }
+  };
+  $('#mfIr').onclick = () => { pag = 0; cargar(); };
+  $('#mfX').onkeydown = e => { if (e.key === 'Enter') { pag = 0; cargar(); } };
+  $('#mfCsv').onclick = () => {
+    if (!datos) return;
+    csvDescargar(`proveedores-${S.cxZona}-${hoyISO()}`, [['Fecha', 'Proveedor', 'Tipo', 'Numero', 'Documento', 'Compra', 'Pago', 'Dias', 'Vence', 'Cuenta', 'Moneda', 'Bolivares', 'Tasa', 'BCV', 'Diferencia', 'Saldo doc', 'Alerta', 'Conciliado', 'Observacion']]
+      .concat(datos.filas.map(o => [o.fecha, o.proveedor, TIPO_MOV_TXT[o.tipo] || o.tipo, o.numero || '', o.documento, o.clase === 'C' ? numCsv(o.monto) : '', o.clase === 'A' ? numCsv(o.monto) : '',
+        o.dias === undefined ? '' : o.dias, o.vence || '', o.cuenta || '', o.moneda || '', o.moneda === 'BS' ? numCsv(o.montoMoneda) : '', o.tasa ? numCsv(o.tasa) : '', o.bcv ? numCsv(o.bcv) : '',
+        o.diferencia ? numCsv(o.diferencia) : '', o.clase === 'C' ? numCsv(o.saldo) : '', ALERTA_CXP[o.alerta] || '', o.conciliado ? 'SI' : 'NO', o.observacion])));
+  };
+  cargar();
+}
+
+/** Conciliación mensual: por proveedor, con sus meses desplegables. */
+async function cxConciliacion() {
+  const f = S.ccFiltro = S.ccFiltro || { proveedor: '', soloPendientes: false };
+  $('#cxCont').innerHTML = `<div class="panel fila-form"><label style="flex:2">Proveedor<select id="ccP"><option value="">Todos</option>${S.dcxp.proveedores.map(p => `<option ${p.nombre === f.proveedor ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}</select></label>
+    <label style="flex-direction:row;align-items:center;gap:6px;white-space:nowrap"><input type="checkbox" id="ccS" ${f.soloPendientes ? 'checked' : ''}> Solo pendientes por pagar</label>
+    <div class="espacio"></div><button class="btn" id="ccPrn">${ico('imprimir')} Imprimir</button></div><div id="ccRes"></div>`;
+  let r;
+  const cargar = async () => {
+    f.proveedor = $('#ccP').value; f.soloPendientes = $('#ccS').checked;
+    try { r = await conCarga(call('conciliacionCxp', { zona: S.cxZona, proveedor: f.proveedor, soloPendientes: f.soloPendientes })); } catch (e) { return fallo(e); }
+    const k = r.kpis;
+    const est = x => x.estatus === 'PENDIENTE' ? '<span class="est PENDIENTE">⏳ Pendiente</span>' : x.estatus === 'A_FAVOR' ? '<span class="est A_FAVOR">⭐ Saldo a favor</span>' : '<span class="est OK">✔ Conciliado</span>';
+    $('#ccRes').innerHTML = `<div class="kpis"><div class="kpi"><div class="t">Total compras</div><b>$ ${usd(k.compras)}</b></div><div class="kpi"><div class="t">Total pagos</div><b class="verde">$ ${usd(k.pagos)}</b></div>
+        <div class="kpi ${k.saldo > 0.01 ? 'rojo' : ''}"><div class="t">Saldo pendiente</div><b>$ ${usd(k.saldo)}</b></div><div class="kpi"><div class="t">% cobertura</div><b>${usd(k.cobertura, 1)} %</b></div></div>
+      ${!r.filas.length ? vacio('Sin movimientos.', 'check') : `<div class="tabla-cont"><table><thead><tr><th>Proveedor / período mensual</th><th class="num">Total compras $</th><th class="num">Total pagos $</th><th class="num">Balance pendiente $</th><th>Estatus</th></tr></thead><tbody>
+      ${r.filas.map((p, n) => `<tr class="clic fila-grupo" data-g="${n}"><td><b>＋ </b>${provChip(p.proveedor, p.color)}${p.sinConciliar ? `<span class="det"> · ${p.sinConciliar} sin tildar</span>` : ''}</td>
+          <td class="num"><b>${usd(p.compras)}</b></td><td class="num verde"><b>${usd(p.pagos)}</b></td><td class="num ${p.balance > 0.01 ? 'rojo' : 'azul'}"><b>${usd(p.balance)}</b></td><td>${est(p)}</td></tr>
+        ${p.meses.map(m => `<tr class="mes g${n} oculto"><td style="padding-left:36px">📅 ${esc(mesTxt(m.mes))}${m.sinConciliar ? `<span class="det"> · ${m.sinConciliar} sin tildar</span>` : ''}</td><td class="num">${usd(m.compras)}</td>
+          <td class="num verde">${usd(m.pagos)}</td><td class="num ${m.balance > 0.01 ? 'rojo' : 'det'}">${usd(m.balance)}</td><td>${m.estatus === 'POR_PAGAR' ? '<span class="rojo">● Por pagar</span>' : '<span class="verde">● Al día</span>'}</td></tr>`).join('')}`).join('')}
+      </tbody></table></div>`}`;
+    $$('#ccRes .fila-grupo').forEach(tr => tr.onclick = () => { $$(`#ccRes tr.g${tr.dataset.g}`).forEach(x => x.classList.toggle('oculto')); tr.querySelector('b').textContent = tr.querySelector('b').textContent.includes('＋') ? '－ ' : '＋ '; });
+  };
+  $('#ccP').onchange = cargar; $('#ccS').onchange = cargar;
+  $('#ccPrn').onclick = () => {
+    if (!r) return;
+    const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Conciliación de proveedores</title><style>${ESTILO_DOC} tr.p td{background:#eef2f7;font-weight:bold} tr.m td:first-child{padding-left:22px}</style></head><body>
+      <div class="cab"><div><h1>${esc(S.ini.empresa || 'Repuestos Chinos')}</h1><div>Conciliación mensual de proveedores · ${esc(zonaNombre(S.cxZona))}</div></div><div style="text-align:right">${esc(new Date().toLocaleString('es-VE'))}</div></div>
+      <table><thead><tr><th>Proveedor / mes</th><th class="n">Compras $</th><th class="n">Pagos $</th><th class="n">Balance $</th><th>Estatus</th></tr></thead><tbody>
+      ${r.filas.map(p => `<tr class="p"><td>${esc(p.proveedor)}</td><td class="n">${usd(p.compras)}</td><td class="n">${usd(p.pagos)}</td><td class="n">${usd(p.balance)}</td><td>${p.estatus === 'PENDIENTE' ? 'Pendiente' : p.estatus === 'A_FAVOR' ? 'Saldo a favor' : 'Conciliado'}</td></tr>
+        ${p.meses.map(m => `<tr class="m"><td>${esc(mesTxt(m.mes))}</td><td class="n">${usd(m.compras)}</td><td class="n">${usd(m.pagos)}</td><td class="n">${usd(m.balance)}</td><td>${m.estatus === 'POR_PAGAR' ? 'Por pagar' : 'Al día'}</td></tr>`).join('')}`).join('')}</tbody></table>
+      <table class="tot"><tr><td>Total compras</td><td class="n">$ ${usd(r.kpis.compras)}</td></tr><tr><td>Total pagos</td><td class="n">$ ${usd(r.kpis.pagos)}</td></tr><tr class="g2"><td>Saldo pendiente</td><td class="n">$ ${usd(r.kpis.saldo)}</td></tr></table></body></html>`;
+    vistaImpresion('Conciliación de proveedores', 'Reporte en tamaño carta', doc);
+  };
+  cargar();
+}
+
+/** Pago, nota de crédito, descuento o ajuste. Muestra el reparto propuesto (de la factura más antigua a la más nueva) y permite cambiarlo. */
+async function dialogoAbono(pre, alTerminar) {
+  const d = S.dcxp, x = Object.assign({ tipo: 'PAGO', proveedor: '', fecha: hoyISO() }, pre);
+  const cuentas = d.cuentas.filter(c => !c.zona || c.zona === x.zona);
+  const titulo = { PAGO: 'Registrar pago', NOTA_CREDITO: 'Nota de crédito del proveedor', DESCUENTO: 'Descuento del proveedor', AJUSTE: 'Ajuste a favor de la empresa' }[x.tipo];
+  abrirModal(`<h2>${titulo} · ${esc(zonaNombre(x.zona))}</h2><p class="sub">${x.tipo === 'PAGO' ? 'Si pagas en bolívares, el abono es Bs ÷ la tasa acordada con el proveedor; la diferencia con la BCV queda como diferencial cambiario.' : 'Rebaja la deuda con el proveedor y se reparte entre sus documentos abiertos.'}</p>
+    <form id="fAb" class="grid3" style="margin-top:12px">
+      <label>Proveedor<select name="proveedor" required><option value="">— Selecciona —</option>${d.proveedores.map(p => `<option ${p.nombre === x.proveedor ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}</select></label>
+      <label>Fecha<input name="fecha" type="date" value="${esc(x.fecha)}" max="${hoyISO()}"></label>
+      ${x.tipo === 'PAGO' ? `<label>Cuenta de origen<select name="cuentaId" required><option value="">— Selecciona —</option>${cuentas.map(c => `<option value="${c.id}" data-m="${c.moneda}">${esc(c.nombre)} (${c.moneda === 'USD' ? '$' : 'Bs'})</option>`).join('')}</select></label>`
+        : `<label>N.º de documento<input name="documento" placeholder="Ej. NC-0012"></label>`}
+      <label id="abMontoL">Monto $<input name="monto" type="number" min="0.01" step="0.01" required></label>
+      <label class="soloBs oculto">Tasa acordada con el proveedor<input name="tasa" type="number" min="0" step="0.0001" placeholder="Ej. ${usd(d.implicita || d.tasa, 2)}"></label>
+      <label class="soloBs oculto">BCV del día<input name="bcv" type="number" min="0" step="0.0001" value="${d.tasa || ''}"></label>
+      <label class="soloBs oculto">o escribe el monto en $<input id="abEq" type="number" min="0" step="0.01" title="Se convierte a Bs con la tasa acordada"></label>
+      ${x.tipo === 'PAGO' ? '<label>Referencia<input name="referencia"></label>' : ''}
+      <label style="grid-column:span ${x.tipo === 'PAGO' ? 2 : 3}">Observación${x.tipo === 'AJUSTE' ? ' (obligatoria)' : ''}<input name="observacion"></label>
+      <div id="abPrev" style="grid-column:span 3"></div>
+      <div style="grid-column:span 3;display:flex;justify-content:flex-end;gap:8px;align-items:center"><label style="flex-direction:row;align-items:center;gap:6px;margin-right:auto"><input type="checkbox" id="abMano"> Repartir a mano</label>
+        <button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn verde">Registrar</button></div></form>`, 980);
+  const fm = $('#fAb');
+  let prev = null, t;
+  // Pago en Bs: se puede escribir el monto en Bs o su equivalente en $ (a la tasa acordada).
+  const tasaEq = () => Number(fm.tasa.value) || Number(fm.bcv.value) || 0;
+  $('#abEq').addEventListener('input', () => { const q = Number($('#abEq').value) || 0; if (tasaEq()) { fm.monto.value = q ? (Math.round(q * tasaEq() * 100) / 100) : ''; refrescar(); } });
+  const syncEq = () => { const m = Number(fm.monto.value) || 0; $('#abEq').value = m && tasaEq() ? Math.round(m / tasaEq() * 100) / 100 : ''; };
+  fm.monto.addEventListener('input', syncEq); fm.tasa.addEventListener('input', syncEq);
+  const moneda = () => x.tipo === 'PAGO' && fm.cuentaId.selectedOptions[0] ? fm.cuentaId.selectedOptions[0].dataset.m || 'USD' : 'USD';
+  const datos = () => {
+    const o = Object.fromEntries(new FormData(fm).entries());
+    o.zona = x.zona; o.tipo = x.tipo;
+    if ($('#abMano').checked && prev) o.reparto = $$('#abPrev input[data-doc]').map(i => ({ docId: Number(i.dataset.doc), monto: Number(i.value) || 0 })).filter(r => r.monto > 0);
+    return o;
+  };
+  const pintarPrev = () => {
+    if (!prev) { $('#abPrev').innerHTML = ''; return; }
+    const mano = $('#abMano').checked;
+    $('#abPrev').innerHTML = `<div class="panel" style="margin:6px 0 0">
+      <div style="display:flex;gap:18px;flex-wrap:wrap;align-items:baseline"><span>Abono: <b>$ ${usd(prev.monto)}</b></span>${prev.moneda === 'BS' ? `<span>Bs ${usd(prev.montoMoneda)} ÷ ${usd(prev.tasa, 4)}</span><span>A BCV serían <b>$ ${usd(prev.pagoBcv)}</b> · diferencial <b class="${prev.diferencia > 0 ? 'rojo' : 'verde'}">$ ${usd(prev.diferencia)}</b></span>` : ''}
+        <span class="espacio"></span><span>Saldo: $ ${usd(prev.saldoAntes)} → <b>$ ${usd(prev.saldoDespues)}</b></span></div>
+      ${prev.docs.length ? `<div class="tabla-cont" style="margin-top:8px;max-height:260px"><table><thead><tr><th>Documento</th><th>Fecha</th><th>Vence</th><th class="num">Saldo $</th><th class="num">Aplicar $</th></tr></thead><tbody>
+        ${prev.docs.map(o => `<tr><td>${TIPO_MOV_TXT[o.tipo] || esc(o.tipo)} <span class="mono">${esc(o.documento)}</span>${o.sede ? ` <span class="det">${esc(o.sede)}</span>` : ''}</td><td>${esc(o.fecha)}</td>
+          <td>${esc(o.vence) || '—'} ${o.alerta === 'VENCIDO' ? '<span class="est VENCIDO">Vencido</span>' : ''}</td><td class="num">${usd(o.saldo)}</td>
+          <td class="num">${mano ? `<input class="cant" style="width:100px" type="number" min="0" step="0.01" max="${o.saldo}" data-doc="${o.id}" value="${o.aplicar || ''}">` : o.aplicar ? `<b>${usd(o.aplicar)}</b>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+        : '<p class="det">El proveedor no tiene documentos abiertos en esta zona: todo el abono queda como saldo a favor.</p>'}
+      ${prev.sinAplicar > 0.009 ? `<p class="nota">Quedan <b>$ ${usd(prev.sinAplicar)}</b> a favor de la empresa: se aplicarán solos a las próximas compras de este proveedor.</p>` : ''}</div>`;
+    $$('#abPrev input[data-doc]').forEach(i => i.onchange = refrescar);
+  };
+  const refrescar = () => {
+    clearTimeout(t);
+    t = setTimeout(async () => {
+      const o = datos();
+      $$('.soloBs', fm).forEach(l => l.classList.toggle('oculto', moneda() !== 'BS'));
+      $('#abMontoL').firstChild.textContent = moneda() === 'BS' ? 'Monto en Bs' : 'Monto $';
+      if (!o.proveedor || !(Number(o.monto) > 0) || (x.tipo === 'PAGO' && !o.cuentaId) || (moneda() === 'BS' && !(Number(o.tasa) > 0))) { prev = null; pintarPrev(); return; }
+      try { prev = await call('previsualizarPagoProveedor', o); } catch (e) { prev = null; $('#abPrev').innerHTML = `<p class="nota peligro">${esc(e.message)}</p>`; return; }
+      pintarPrev();
+    }, 250);
+  };
+  ['proveedor', 'monto', 'tasa', 'bcv'].concat(x.tipo === 'PAGO' ? ['cuentaId'] : []).forEach(n => { fm[n].oninput = refrescar; fm[n].onchange = refrescar; });
+  $('#abMano').onchange = () => { pintarPrev(); if (!$('#abMano').checked) refrescar(); };
+  fm.addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      const r = await conCarga(call('registrarPagoProveedor', datos()));
+      cerrarModal();
+      aviso(`${r.numero}: $ ${usd(r.monto)} aplicados a ${r.aplicaciones.length} documento(s)${r.sinAplicar > 0.009 ? `, $ ${usd(r.sinAplicar)} a favor` : ''}. Saldo con el proveedor: $ ${usd(r.saldo)}.`, 'ok');
+      if (alTerminar) alTerminar();
+    } catch (err) { fallo(err); }
+  });
+  refrescar();
+}
+
+/** Elegir: nota de crédito, descuento, ajuste a favor, nota de débito, factura sin mercancía o ajuste en contra. */
+function dialogoOtroMovCxp(pre, alTerminar) {
+  abrirModal(`<h2>Otros movimientos con proveedores · ${esc(zonaNombre(pre.zona))}</h2><p class="sub">Las compras con mercancía se registran en Compras. Aquí van los documentos que no mueven inventario.</p>
+    <div class="grid3" style="margin-top:14px">
+      <button class="btn grande" data-a="NOTA_CREDITO">Nota de crédito<small>rebaja la deuda</small></button>
+      <button class="btn grande" data-a="DESCUENTO">Descuento posterior<small>rebaja la deuda</small></button>
+      <button class="btn grande" data-a="AJUSTE">Ajuste a favor<small>rebaja la deuda</small></button>
+      <button class="btn grande" data-c="NOTA_DEBITO">Nota de débito<small>aumenta la deuda</small></button>
+      <button class="btn grande" data-c="FACTURA">Factura sin mercancía<small>flete, servicio…</small></button>
+      <button class="btn grande" data-c="AJUSTE">Ajuste en contra<small>aumenta la deuda</small></button></div>`, 760);
+  $$('#modalCuerpo [data-a]').forEach(b => b.onclick = () => dialogoAbono(Object.assign({}, pre, { tipo: b.dataset.a }), alTerminar));
+  $$('#modalCuerpo [data-c]').forEach(b => b.onclick = () => dialogoCargo(Object.assign({}, pre, { tipo: b.dataset.c }), alTerminar));
+}
+
+function dialogoCargo(pre, alTerminar) {
+  const d = S.dcxp;
+  abrirModal(`<h2>${{ NOTA_DEBITO: 'Nota de débito', FACTURA: 'Factura sin mercancía', AJUSTE: 'Ajuste en contra' }[pre.tipo]} · ${esc(zonaNombre(pre.zona))}</h2>
+    <p class="sub">Aumenta la deuda con el proveedor. Si hay saldo a favor, se aplica solo.</p>
+    <form id="fCg" class="grid3" style="margin-top:12px">
+      <label>Proveedor<select name="proveedor" required><option value="">— Selecciona —</option>${d.proveedores.map(p => `<option ${p.nombre === pre.proveedor ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}</select></label>
+      <label>N.º de documento<input name="documento" ${pre.tipo === 'AJUSTE' ? '' : 'required'}></label><label>Fecha<input name="fecha" type="date" value="${hoyISO()}" max="${hoyISO()}"></label>
+      <label>Monto $<input name="monto" type="number" min="0.01" step="0.01" required></label><label>Días de crédito<input name="dias" type="number" min="0" step="1" placeholder="los del proveedor"></label><span></span>
+      <label style="grid-column:span 3">Motivo (obligatorio)<input name="observacion" required minlength="5"></label>
+      <div style="grid-column:span 3;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Registrar</button></div></form>`, 820);
+  $('#fCg').addEventListener('submit', async e => {
+    e.preventDefault();
+    const o = Object.fromEntries(new FormData(e.target).entries());
+    o.zona = pre.zona; o.tipo = pre.tipo;
+    try { const r = await conCarga(call('registrarCargoProveedor', o)); cerrarModal(); aviso(`Registrado. Saldo con el proveedor: $ ${usd(r.saldo)}.`, 'ok'); if (alTerminar) alTerminar(); } catch (err) { fallo(err); }
+  });
+}
+
+/** Detalle de un movimiento: a qué documentos fue (o qué pagos recibió), editar, tildar o anular. */
+/** v3.7: comprobante de un pago (abono) a proveedor, para imprimir o enviar por WhatsApp. */
+async function comprobantePagoDlg(id) {
+  let o;
+  try { o = await conCarga(call('comprobantePagoProveedor', id)); } catch (e) { return fallo(e); }
+  const bsTxt = o.moneda === 'BS' ? `Bs ${usd(o.montoMoneda)} a tasa ${usd(o.tasa, 2)}` : '';
+  const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Comprobante ${esc(o.numero)}</title><style>${ESTILO_DOC}</style></head><body>
+    <div class="cab"><div><h1>${esc(o.empresa)}</h1><div>Comprobante de pago a proveedor · ${esc(o.zonaNombre)}</div></div>
+      <div style="text-align:right"><h1>${esc(o.numero)}</h1><div>${esc(o.fecha)}</div>${o.estado === 'ANULADO' ? '<div class="est">ANULADO</div>' : ''}</div></div>
+    <div class="g"><div><b>Proveedor:</b> ${esc(o.razon || o.proveedor)}</div><div><b>RIF:</b> ${esc(o.rif || '—')}</div>
+      <div><b>Forma de pago:</b> ${esc(TIPO_MOV_TXT[o.tipo] || o.tipo)} · ${esc(o.cuenta || '—')}</div><div><b>Referencia:</b> ${esc(o.referencia || '—')}</div>
+      ${o.documento ? `<div><b>Documento:</b> ${esc(o.documento)}</div>` : ''}${o.observacion ? `<div style="grid-column:1/-1"><b>Observación:</b> ${esc(o.observacion)}</div>` : ''}</div>
+    <table><thead><tr><th>Documento que se paga</th><th>Fecha</th><th class="n">Monto $</th></tr></thead><tbody>
+      ${o.aplicaciones.map(a => `<tr><td>${esc(TIPO_MOV_TXT[a.tipo] || a.tipo)} ${esc(a.documento)}</td><td>${esc(a.fecha)}</td><td class="n">${usd(a.monto)}</td></tr>`).join('') || '<tr><td colspan="3">Sin documentos aplicados: queda a favor.</td></tr>'}</tbody></table>
+    <table class="tot"><tr class="g2"><td>Total pagado</td><td class="n">$ ${usd(o.monto)}${bsTxt ? `<br><small>${esc(bsTxt)}</small>` : ''}</td></tr>
+      ${o.sinAplicar > 0.009 ? `<tr><td>Queda a favor</td><td class="n">$ ${usd(o.sinAplicar)}</td></tr>` : ''}</table>
+    <div class="f"><div>Entregado por</div><div>Recibido por</div></div></body></html>`;
+  vistaImpresion('Comprobante ' + o.numero, o.proveedor, doc, { ticket: true, wa: { tipo: 'Comprobante de pago', documento: o.numero, proveedor: o.proveedor,
+    mensaje: `Buen día. Le enviamos el comprobante de pago ${o.numero} de ${o.empresa} por $ ${usd(o.monto)}${bsTxt ? ' (' + bsTxt + ')' : ''}${o.referencia ? ', referencia ' + o.referencia : ''}.` } });
+}
+
+async function detalleMovCxp(clase, id, alTerminar) {
+  let o;
+  try { o = await conCarga(call('getMovimientoCxp', clase, id)); } catch (e) { return fallo(e); }
+  const C = clase === 'C';
+  abrirModal(`<div class="cabecera"><div><small>${esc(zonaNombre(o.zona))} · ${C ? 'cargo' : 'abono'} ${esc(o.origen === 'IMPORTACION' ? '(histórico importado)' : o.origen === 'COMPRA' ? '(compra)' : '')}</small>
+      <h2>${provTag(o.proveedor, true)} ${TIPO_MOV_TXT[o.tipo] || esc(o.tipo)} <span class="mono">${esc(o.numero || '')} ${esc(o.documento)}</span></h2>
+      <small>${esc(o.fecha)}${C && o.vence ? ' · vence ' + esc(o.vence) : ''} · registrado por ${esc(o.usuario)}</small></div><div class="espacio"></div><span class="est ${o.alerta}">${ALERTA_CXP[o.alerta] || ''}</span></div>
+    ${o.motivoAnulacion ? `<p class="nota peligro">Anulado: ${esc(o.motivoAnulacion)}</p>` : ''}${o.observacion ? `<p class="nota">${esc(o.observacion)}</p>` : ''}
+    <div class="grid3" style="margin:10px 0">${C ? `<div>Monto<br><b>$ ${usd(o.monto)}</b></div><div>Pagado<br><b>$ ${usd(o.pagado)}</b></div><div>Saldo<br><b>$ ${usd(o.saldo)}</b></div>`
+      : `<div>Abono<br><b>$ ${usd(o.monto)}</b>${o.moneda === 'BS' ? `<div class="det">Bs ${usd(o.montoMoneda)} a ${usd(o.tasa, 4)} · BCV ${usd(o.bcv, 4)} · dif. $ ${usd(o.diferencia)}</div>` : ''}</div>
+        <div>Cuenta<br><b>${esc(o.cuenta || '—')}</b>${o.referencia ? `<div class="det">Ref. ${esc(o.referencia)}</div>` : ''}</div><div>Aplicado / a favor<br><b>$ ${usd(o.aplicado)}</b> · $ ${usd(o.sinAplicar)}</div>`}</div>
+    <h3>${C ? 'Pagos y créditos aplicados' : 'Documentos que pagó'}</h3>
+    ${o.aplicaciones.length ? `<div class="lista-simple">${o.aplicaciones.map(a => `<div class="${a.estado === 'ANULADO' ? 'tachado' : ''}"><div style="flex:1"><b>${esc(a.ref)}</b><div class="det">${esc(a.fechaMov)} · aplicado ${esc(a.fecha)} por ${esc(a.usuario)}${a.estado === 'ANULADO' ? ' · anulado' : ''}</div></div><b>$ ${usd(a.monto)}</b></div>`).join('')}</div>` : '<p class="det">Ninguno.</p>'}
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;flex-wrap:wrap">
+      ${o.estado !== 'ANULADO' ? `<label style="flex-direction:row;align-items:center;gap:6px;margin-right:auto"><input type="checkbox" id="dmTk" ${o.conciliado ? 'checked' : ''}> Conciliado</label>
+        ${!C ? `<button class="btn" id="dmCp">${ico('imprimir')} Comprobante</button>` : ''}<button class="btn" id="dmEd">${ico('lapiz')} Corregir datos</button>${(C && o.origen !== 'COMPRA') || (!C && o.origen !== 'COMPRA_CONTADO') ? '<button class="btn rojo" id="dmAn">Anular</button>' : ''}` : ''}
+      <button class="btn" data-cerrar>Cerrar</button></div>`, 900);
+  if ($('#dmCp')) $('#dmCp').onclick = () => comprobantePagoDlg(id);
+  if ($('#dmTk')) $('#dmTk').onchange = async () => { try { await call('conciliarMovimientosCxp', [{ clase, id, conciliado: $('#dmTk').checked }]); if (alTerminar) alTerminar(); } catch (e) { fallo(e); } };
+  if ($('#dmAn')) $('#dmAn').onclick = async () => {
+    const m = await pedirTexto('Anular movimiento', 'Motivo de la anulación', { sub: 'Lo aplicado se libera y vuelve a repartirse. El movimiento queda visible como anulado.', boton: 'Anular', clase: 'rojo', minimo: 5 });
+    if (m === null) return;
+    try { const r = await conCarga(call('anularMovimientoCxp', { clase, id, motivo: m })); cerrarModal(); aviso(`Anulado. Saldo con el proveedor: $ ${usd(r.saldo)}.`, 'ok'); if (alTerminar) alTerminar(); } catch (e) { fallo(e); }
+  };
+  if ($('#dmEd')) $('#dmEd').onclick = () => {
+    const compra = C && o.origen === 'COMPRA';
+    abrirModal(`<h2>Corregir datos</h2><p class="sub">Los montos no se corrigen: para cambiar un monto, anula y registra de nuevo.${compra ? ' Los datos de una compra se corrigen en Compras.' : ''}</p>
+      <form id="fEd" class="grid3" style="margin-top:12px">
+        ${compra ? '' : `<label>Fecha<input name="fecha" type="date" value="${esc(o.fechaISO)}" max="${hoyISO()}"></label><label>Documento<input name="documento" value="${esc(o.documento)}"></label>`}
+        ${C && !compra ? `<label>Días de crédito<input name="dias" type="number" min="0" value="${esc(o.dias)}"></label>` : ''}${!C ? `<label>Referencia<input name="referencia" value="${esc(o.referencia)}"></label>` : ''}
+        <label style="grid-column:span 3">Observación<input name="observacion" value="${esc(o.observacion)}"></label>
+        <label style="grid-column:span 3">Motivo de la corrección<input name="motivo" required minlength="5"></label>
+        <div style="grid-column:span 3;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Guardar</button></div></form>`, 760);
+    $('#fEd').addEventListener('submit', async e => {
+      e.preventDefault();
+      const f = Object.fromEntries(new FormData(e.target).entries()), motivo = f.motivo; delete f.motivo;
+      try { await conCarga(call('editarMovimientoCxp', { clase, id, cambios: f, motivo })); cerrarModal(); aviso('Corregido.', 'ok'); if (alTerminar) alTerminar(); } catch (err) { fallo(err); }
+    });
+  };
+}
+
+/** Estado de cuenta del proveedor: saldo corrido, documentos abiertos y saldo a favor. Carta y CSV. */
+async function estadoCuentaDlg(zona, proveedor, desde, hasta) {
+  let r;
+  try { r = await conCarga(call('estadoCuentaProveedor', { zona, proveedor, desde: desde || '', hasta: hasta || '' })); } catch (e) { return fallo(e); }
+  abrirModal(`<div class="cabecera"><div><small>Estado de cuenta · ${esc(r.zonaNombre)} (${esc(r.sedes.join(' + '))})</small><h2>${provChip(r.proveedor, r.color)}</h2></div><div class="espacio"></div>
+      <label>Desde<input type="date" id="ecD" value="${esc(r.desde)}"></label><label>Hasta<input type="date" id="ecH" value="${esc(r.hasta)}"></label><button class="btn" id="ecIr">Ver</button></div>
+    <div class="kpis"><div class="kpi"><div class="t">Saldo inicial</div><b>$ ${usd(r.saldoInicial)}</b></div><div class="kpi"><div class="t">Cargos</div><b>$ ${usd(r.cargos)}</b></div>
+      <div class="kpi"><div class="t">Abonos</div><b class="verde">$ ${usd(r.abonos)}</b></div><div class="kpi ${r.saldoFinal > 0.01 ? 'rojo' : ''}"><div class="t">Saldo final</div><b>$ ${usd(r.saldoFinal)}</b><div class="var">vencido $ ${usd(r.vencido)}</div></div></div>
+    <div class="tabla-cont" style="max-height:340px"><table><thead><tr><th>Fecha</th><th>Movimiento</th><th>Cuenta / detalle</th><th class="num">Cargo $</th><th class="num">Abono $</th><th class="num">Saldo $</th></tr></thead><tbody>
+      ${r.desde ? `<tr><td></td><td colspan="4"><i>Saldo anterior al ${esc(r.desde.split('-').reverse().join('/'))}</i></td><td class="num"><b>${usd(r.saldoInicial)}</b></td></tr>` : ''}
+      ${r.lineas.map(o => `<tr><td>${esc(o.fecha)}</td><td>${TIPO_MOV_TXT[o.tipo] || esc(o.tipo)} <span class="mono">${esc(o.numero || '')} ${esc(o.documento)}</span></td>
+        <td class="det">${o.clase === 'A' ? esc(o.cuenta) + (o.moneda === 'BS' ? ` · Bs ${usd(o.montoMoneda)} a ${usd(o.tasa, 2)}` : '') : o.vence ? 'vence ' + esc(o.vence) : ''}</td>
+        <td class="num">${o.cargo ? usd(o.cargo) : ''}</td><td class="num verde">${o.abono ? usd(o.abono) : ''}</td><td class="num"><b>${usd(o.saldoCorrido)}</b></td></tr>`).join('')}</tbody></table></div>
+    <div style="display:flex;gap:24px;flex-wrap:wrap;margin-top:12px">
+      <div style="flex:1;min-width:280px"><h3>Documentos por pagar (${r.abiertos.length})</h3>${r.abiertos.length ? `<div class="lista-simple">${r.abiertos.map(o => `<div><div style="flex:1"><b>${TIPO_MOV_TXT[o.tipo] || ''} ${esc(o.documento)}</b><div class="det">${esc(o.fecha)}${o.vence ? ' · vence ' + esc(o.vence) : ''}</div></div><span class="est ${o.alerta}">${ALERTA_CXP[o.alerta]}</span> <b>$ ${usd(o.saldo)}</b></div>`).join('')}</div>` : '<p class="det">Ninguno.</p>'}</div>
+      <div style="flex:1;min-width:240px"><h3>Saldo a favor</h3>${r.aFavor.length ? `<div class="lista-simple">${r.aFavor.map(o => `<div><div style="flex:1"><b>${esc(o.numero)}</b><div class="det">${esc(o.fecha)} · ${esc(o.cuenta || TIPO_MOV_TXT[o.tipo])}</div></div><b>$ ${usd(o.sinAplicar)}</b></div>`).join('')}</div>` : '<p class="det">Ninguno.</p>'}
+        ${r.diferencial ? `<p class="nota">Diferencial cambiario acumulado (pagos en Bs frente a la BCV): <b>$ ${usd(r.diferencial)}</b></p>` : ''}</div></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button class="btn" id="ecCsv">${ico('libro')} CSV</button><button class="btn" id="ecPrn">${ico('imprimir')} Imprimir</button>
+      ${puede('cxp') ? '<button class="btn verde" id="ecPg">Registrar pago</button>' : ''}<button class="btn" data-cerrar>Cerrar</button></div>`, 1100);
+  $('#ecIr').onclick = () => estadoCuentaDlg(zona, proveedor, $('#ecD').value, $('#ecH').value);
+  if ($('#ecPg')) $('#ecPg').onclick = () => dialogoAbono({ zona, proveedor, tipo: 'PAGO' }, () => estadoCuentaDlg(zona, proveedor, r.desde, r.hasta));
+  $('#ecCsv').onclick = () => csvDescargar(`estado-cuenta-${proveedor}-${zona}`, [['Fecha', 'Tipo', 'Numero', 'Documento', 'Cuenta', 'Cargo', 'Abono', 'Saldo']]
+    .concat(r.desde ? [['', 'Saldo anterior', '', '', '', '', '', numCsv(r.saldoInicial)]] : [])
+    .concat(r.lineas.map(o => [o.fecha, TIPO_MOV_TXT[o.tipo] || o.tipo, o.numero || '', o.documento, o.cuenta || '', o.cargo ? numCsv(o.cargo) : '', o.abono ? numCsv(o.abono) : '', numCsv(o.saldoCorrido)])));
+  $('#ecPrn').onclick = () => {
+    const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Estado de cuenta ${esc(r.proveedor)}</title><style>${ESTILO_DOC}</style></head><body>
+      <div class="cab"><div><h1>${esc(r.empresa)}</h1><div>Estado de cuenta de proveedor · ${esc(r.zonaNombre)} (${esc(r.sedes.join(' + '))})</div></div><div style="text-align:right"><h1>${esc(r.proveedor)}</h1>${r.razon ? `<div>${esc(r.razon)}</div>` : ''}${r.rif ? `<div>RIF ${esc(r.rif)}</div>` : ''}</div></div>
+      <div class="g"><div><b>Período:</b> ${r.desde ? esc(r.desde.split('-').reverse().join('/')) : 'desde el inicio'} al ${r.hasta ? esc(r.hasta.split('-').reverse().join('/')) : 'hoy'}</div><div><b>Emitido:</b> ${esc(r.emitido)} por ${esc(r.usuario)}</div></div>
+      <table><thead><tr><th>Fecha</th><th>Movimiento</th><th>Detalle</th><th class="n">Cargo $</th><th class="n">Abono $</th><th class="n">Saldo $</th></tr></thead><tbody>
+      ${r.desde ? `<tr><td></td><td colspan="4"><i>Saldo anterior</i></td><td class="n">${usd(r.saldoInicial)}</td></tr>` : ''}
+      ${r.lineas.map(o => `<tr><td>${esc(o.fecha)}</td><td>${TIPO_MOV_TXT[o.tipo] || esc(o.tipo)} ${esc(o.numero || '')} ${esc(o.documento)}</td><td>${o.clase === 'A' ? esc(o.cuenta) + (o.moneda === 'BS' ? ` · Bs ${usd(o.montoMoneda)} a ${usd(o.tasa, 2)}` : '') : o.vence ? 'vence ' + esc(o.vence) : ''}</td>
+        <td class="n">${o.cargo ? usd(o.cargo) : ''}</td><td class="n">${o.abono ? usd(o.abono) : ''}</td><td class="n">${usd(o.saldoCorrido)}</td></tr>`).join('')}</tbody></table>
+      <table class="tot"><tr><td>Saldo inicial</td><td class="n">$ ${usd(r.saldoInicial)}</td></tr><tr><td>Cargos</td><td class="n">$ ${usd(r.cargos)}</td></tr><tr><td>Abonos</td><td class="n">− $ ${usd(r.abonos)}</td></tr>
+        <tr class="g2"><td>Saldo</td><td class="n">$ ${usd(r.saldoFinal)}</td></tr></table>
+      ${r.abiertos.length ? `<h3>Documentos por pagar</h3><table><thead><tr><th>Documento</th><th>Fecha</th><th>Vence</th><th class="n">Saldo $</th></tr></thead><tbody>${r.abiertos.map(o => `<tr><td>${TIPO_MOV_TXT[o.tipo] || ''} ${esc(o.documento)}</td><td>${esc(o.fecha)}</td><td>${esc(o.vence)}</td><td class="n">${usd(o.saldo)}</td></tr>`).join('')}</tbody></table>` : ''}
+      <div class="f"><div>Por la empresa</div><div>Por el proveedor (conforme)</div></div></body></html>`;
+    vistaImpresion('Estado de cuenta ' + r.proveedor, 'Reporte en tamaño carta', doc, { wa: { tipo: 'Estado de cuenta', documento: r.proveedor, proveedor: r.proveedor,
+      mensaje: `Buen día. Le enviamos el estado de cuenta de ${r.empresa} con ${r.proveedor} (${r.zonaNombre}). Saldo: $ ${usd(r.saldoFinal)}.` } });
+  };
+}
+
+/* ─────────── Importación del histórico (solo administrador) ─────────── */
+function cxImportar(recargar) {
+  const st = S.imp = S.imp || { csv: '', archivo: '', hasta: '', an: null, mapa: {} };
+  $('#cxCont').innerHTML = `<div class="panel"><h3>Importar el histórico de ${esc(zonaNombre(S.cxZona))}</h3>
+      <p class="nota">En la hoja de proveedores de ${esc(zonaNombre(S.cxZona))}, abre la pestaña <b>DATOS</b> y usa <b>Archivo → Descargar → Valores separados por comas (.csv)</b>. Luego súbelo aquí. Primero verás un análisis; nada se guarda hasta que confirmes.</p>
+      <div class="fila-form"><label style="flex:2">Archivo CSV de la hoja DATOS<input type="file" id="imF" accept=".csv,.txt"></label>
+        <label>Importar hasta (opcional)<input type="date" id="imH" value="${esc(st.hasta)}" title="Las filas posteriores no se importan (útil si esas compras ya se registran en el sistema)"></label>
+        <button class="btn primario" id="imAn">Analizar</button></div>${st.archivo ? `<p class="det">Archivo: ${esc(st.archivo)}</p>` : ''}</div><div id="imRes"></div>`;
+  $('#imF').onchange = () => {
+    const f = $('#imF').files[0]; if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => { st.csv = rd.result; st.archivo = f.name; st.an = null; };
+    rd.readAsText(f, 'utf-8');
+  };
+  const analizar = async () => {
+    st.hasta = $('#imH').value;
+    if (!st.csv) return aviso('Elige el archivo CSV.', 'error');
+    try { st.an = await conCarga(call('importarHistoricoCxp', { zona: S.cxZona, csv: st.csv, hasta: st.hasta, mapa: st.mapa })); pintar(); } catch (e) { fallo(e); }
+  };
+  $('#imAn').onclick = analizar;
+  const pintar = () => {
+    const a = st.an; if (!a) { $('#imRes').innerHTML = ''; return; }
+    const sis = S.dcxp.proveedores.map(p => p.nombre);
+    a.proveedores.forEach(p => { if (!st.mapa[p.csv]) st.mapa[p.csv] = p.sistema || p.sugerido || '+'; });
+    $('#imRes').innerHTML = `${a.previos ? `<p class="nota peligro">El histórico de ${esc(a.zonaNombre)} ya se importó (${a.previos} movimientos). <button class="btn chico rojo" id="imDes">Deshacer la importación anterior</button></p>` : ''}
+      <div class="kpis"><div class="kpi"><div class="t">Filas</div><b>${a.validas}</b><div class="var">de ${a.filas} · ${esc((a.desde || '').split('-').reverse().join('/'))} al ${esc((a.hasta || '').split('-').reverse().join('/'))}</div></div>
+        <div class="kpi"><div class="t">Compras</div><b>$ ${usd(a.compras)}</b></div><div class="kpi"><div class="t">Pagos</div><b class="verde">$ ${usd(a.pagos)}</b></div>
+        <div class="kpi ${a.totalDudosas ? 'ambar' : ''}"><div class="t">Para revisar</div><b>${a.totalDudosas}</b><div class="var">${a.duplicadas.length} facturas ya en el sistema</div></div></div>
+      ${a.primeraCompraSistema ? `<p class="nota">La primera compra registrada en el sistema en esta zona es del <b>${esc(a.primeraCompraSistema.split('-').reverse().join('/'))}</b>. Si desde esa fecha las compras se cargan aquí, usa «Importar hasta» para no duplicar pagos.</p>` : ''}
+      <div class="panel"><h3>Proveedores (${a.proveedores.length})</h3><div class="tabla-cont" style="max-height:360px"><table><thead><tr><th>En la hoja</th><th class="num">Filas</th><th class="num">Compras $</th><th class="num">Pagos $</th><th class="num">Saldo $</th><th>En el sistema</th></tr></thead><tbody>
+        ${a.proveedores.map(p => `<tr><td><b>${esc(p.csv)}</b></td><td class="num">${p.filas}</td><td class="num">${usd(p.compras)}</td><td class="num">${usd(p.pagos)}</td><td class="num"><b>${usd(p.saldo)}</b></td>
+          <td>${p.sistema ? `<span class="est OK">✔ ${esc(p.sistema)}</span>` : `<select data-mp="${esc(p.csv)}"><option value="+">Crear proveedor ${esc(p.csv)}</option>${sis.map(n => `<option ${st.mapa[p.csv] === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>${p.sugerido ? `<div class="det">¿Es ${esc(p.sugerido)}?</div>` : ''}`}</td></tr>`).join('')}</tbody></table></div></div>
+      <div style="display:flex;gap:16px;flex-wrap:wrap">
+        <div class="panel" style="flex:1;min-width:300px"><h3>Tipos de pago → cuentas de la empresa</h3><div class="lista-simple">${a.cuentas.map(c => `<div><div style="flex:1"><b>${esc(c.nombre)}</b><div class="det">${c.filas} pagos</div></div>${c.existe ? `<span class="est OK">✔ ${esc(c.existe)}</span>` : `<span class="det">se crea: ${esc(c.tipo.toLowerCase())} en ${c.moneda === 'USD' ? '$' : 'Bs'}</span>`}</div>`).join('') || '<p class="det">—</p>'}</div>
+          <p class="det">Puedes corregir el tipo y la moneda después en Configuración → Cuentas.</p></div>
+        <div class="panel" style="flex:1;min-width:300px"><h3>Para revisar (${a.totalDudosas})</h3><div class="lista-simple" style="max-height:260px;overflow:auto">${a.dudosas.map(x => `<div><div style="flex:1"><b>Fila ${x.linea}</b> · ${esc(x.motivo)}<div class="det">${esc(x.texto)}</div></div></div>`).join('') || '<p class="det">Nada.</p>'}</div>
+          ${a.duplicadas.length ? `<h3 style="margin-top:10px">Ya registradas en el sistema (no se importan)</h3><div class="lista-simple">${a.duplicadas.map(x => `<div><div style="flex:1">${esc(x.proveedor)} ${esc(x.docu)}<div class="det">fila ${x.linea} = ${esc(x.compra)}</div></div><b>$ ${usd(x.monto)}</b></div>`).join('')}</div>` : ''}</div></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn" id="imRe">Volver a analizar</button><button class="btn primario grande" id="imOk" ${a.previos ? 'disabled' : ''}>${ico('check')} Importar ${a.validas} filas</button></div>`;
+    $$('#imRes [data-mp]').forEach(s => { s.value = st.mapa[s.dataset.mp] || '+'; s.onchange = () => { st.mapa[s.dataset.mp] = s.value; }; });
+    $('#imRe').onclick = analizar;
+    if ($('#imDes')) $('#imDes').onclick = async () => {
+      if (!confirm(`¿Borrar todo lo importado de ${a.zonaNombre}? Lo registrado en el sistema no se toca.`)) return;
+      try { const n = await conCarga(call('deshacerImportacionCxp', S.cxZona)); aviso(`${n} movimientos importados borrados.`, 'ok'); analizar(); } catch (e) { fallo(e); }
+    };
+    $('#imOk').onclick = async () => {
+      if (!confirm(`¿Importar ${a.validas} filas de ${a.zonaNombre}?`)) return;
+      try {
+        const r = await conCarga(call('importarHistoricoCxp', { zona: S.cxZona, csv: st.csv, hasta: st.hasta, mapa: st.mapa, confirmar: true }));
+        S.imp = null; await datosCxpUi(true); S.ini = await call('refrescarInicial');
+        aviso(`Importados ${r.cargos} cargos y ${r.abonos} abonos${r.proveedoresNuevos ? ` · ${r.proveedoresNuevos} proveedores nuevos` : ''}.`, 'ok');
+        S.cxTab = 'resumen'; recargar();
+      } catch (e) { fallo(e); }
+    };
+  };
+  pintar();
+}
+
+/* ─────────── Listas de precios de proveedores ─────────── */
+async function vListas(v) {
+  let provs, listas;
+  try { [provs, listas] = await conCarga(Promise.all([proveedoresCompra(), call('listasProveedores')])); } catch (e) { return fallo(e); }
+  const st = S.lst = S.lst || { proveedor: '', texto: '', an: null, formato: null, origen: 'PEGADO' };
+  v.innerHTML = `<div class="cabecera"><div><h2>Listas de precios de proveedores</h2><small>La última lista de cada proveedor queda vigente para consultar precios posibles y armar pedidos</small></div></div>
+    ${puede('listas_proveedor') ? `<div class="panel"><h3>Cargar una lista</h3>
+      <div class="fila-form"><label style="flex:1">Proveedor<select id="lsP"><option value="">— Selecciona —</option>${provs.filter(p => p.activo).map(p => `<option ${p.nombre === st.proveedor ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}</select></label>
+        <label>Origen<select id="lsO">${[['PEGADO', 'Copiado de Excel'], ['PLATAFORMA', 'Plataforma del proveedor'], ['PDF', 'PDF'], ['WHATSAPP', 'WhatsApp / mensaje'], ['CSV', 'Archivo CSV']].map(o => `<option value="${o[0]}" ${o[0] === st.origen ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></label>
+        <label style="flex:1">O sube un CSV / TXT<input type="file" id="lsF" accept=".csv,.txt,.tsv"></label></div>
+      <label style="margin-top:8px">Pega aquí la lista (desde Excel copia las columnas; desde PDF o WhatsApp copia el texto)<textarea id="lsT" rows="7" style="font-family:monospace" placeholder="CÓDIGO   DESCRIPCIÓN   PRECIO">${esc(st.texto)}</textarea></label>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px"><button class="btn primario" id="lsLeer">Leer la lista</button></div><div id="lsRes"></div></div>` : ''}
+    <div class="panel"><div class="fila-form"><label style="flex:2">Consultar en las listas vigentes<div class="caja-busq">${ico('buscar')}<input id="lsQ" placeholder="Código o descripción (usa * para unir términos)"></div></label></div><div id="lsBus"></div></div>
+    <h3>Listas vigentes (${listas.length})</h3>${!listas.length ? vacio('Todavía no se ha cargado ninguna lista.', 'libro') : `<div class="tabla-cont"><table><thead><tr><th>Proveedor</th><th>Fecha</th><th class="num">Códigos</th><th class="num">Emparejados con artículos</th><th>Origen</th><th>Cargada por</th></tr></thead><tbody>
+      ${listas.map(l => `<tr><td>${l.proveedor ? provChip(l.proveedor, l.color) : `<span class="prov" style="--c:${esc(l.color)}"></span>`}</td><td>${esc(l.fecha)}${l.dias > 30 ? `<div class="det error">hace ${l.dias} días</div>` : ''}</td><td class="num">${l.filas.toLocaleString('es-VE')}</td>
+        <td class="num">${l.emparejadas.toLocaleString('es-VE')} <span class="det">(${l.filas ? Math.round(l.emparejadas / l.filas * 100) : 0} %)</span></td><td>${esc(l.origen)}</td><td>${esc(l.usuario)}</td></tr>`).join('')}</tbody></table></div>`}`;
+  let tq;
+  $('#lsQ').oninput = () => { clearTimeout(tq); tq = setTimeout(() => buscarListasEn($('#lsQ').value, '#lsBus'), 300); };
+  if (!$('#lsLeer')) return;
+  $('#lsF').onchange = () => { const f = $('#lsF').files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => { $('#lsT').value = rd.result; st.origen = 'CSV'; $('#lsO').value = 'CSV'; }; rd.readAsText(f, 'utf-8'); };
+  const leer = async formato => {
+    st.proveedor = $('#lsP').value; st.texto = $('#lsT').value; st.origen = $('#lsO').value;
+    if (!st.proveedor) return aviso('Elige el proveedor.', 'error');
+    try { st.an = await conCarga(call('analizarListaProveedor', { proveedor: st.proveedor, texto: st.texto, formato: formato || null })); st.formato = st.an.formato; pintarAn(); } catch (e) { fallo(e); }
+  };
+  $('#lsLeer').onclick = () => leer(null);
+  const pintarAn = () => {
+    const a = st.an, f = st.formato;
+    const opc = sel => `<option value="">—</option>` + Array.from({ length: a.columnas }, (_, i) => `<option value="${i}" ${sel === i ? 'selected' : ''}>Columna ${i + 1}</option>`).join('');
+    $('#lsRes').innerHTML = `<div class="panel" style="margin-top:12px;background:var(--panel-2)">
+      ${a.libre ? '<p class="nota">Texto libre (PDF o WhatsApp): en cada línea se busca el código al inicio y el precio al final.</p>' : `<div class="fila-form">
+        <label>Código<select id="lfC">${opc(f.codigo)}</select></label><label>Descripción<select id="lfD">${opc(f.descripcion)}</select></label><label>Precio $<select id="lfP">${opc(f.precio)}</select></label>
+        <label>Los datos empiezan en la fila<input type="number" id="lfF" min="1" value="${f.desde + 1}"></label><button class="btn" id="lfAp">Aplicar</button>${a.recordado ? '<span class="det">formato recordado de este proveedor</span>' : ''}</div>
+        <div class="tabla-cont" style="max-height:200px;margin-top:8px"><table class="mini"><tbody>${a.muestraCruda.map((r, i) => `<tr><td class="det">${i + 1}</td>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`}
+      <p style="margin-top:8px"><b>${a.filas.toLocaleString('es-VE')}</b> códigos con precio · <b>${a.emparejadas.toLocaleString('es-VE')}</b> ya son artículos del sistema.</p>
+      <div class="tabla-cont" style="max-height:220px"><table><thead><tr><th>Código</th><th>Descripción</th><th class="num">Precio $</th></tr></thead><tbody>${a.muestra.map(x => `<tr><td class="mono">${esc(x.codigo)}</td><td>${esc(x.descripcion)}</td><td class="num">${usd(x.precio, 2)}</td></tr>`).join('')}</tbody></table></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px"><button class="btn primario" id="lsOk" ${a.filas ? '' : 'disabled'}>${ico('check')} Guardar como lista vigente de ${esc(a.proveedor)}</button></div></div>`;
+    if ($('#lfAp')) $('#lfAp').onclick = () => leer({ codigo: Number($('#lfC').value), descripcion: $('#lfD').value === '' ? '' : Number($('#lfD').value), precio: Number($('#lfP').value), desde: Math.max(0, (Number($('#lfF').value) || 1) - 1) });
+    $('#lsOk').onclick = async () => {
+      try {
+        const r = await conCarga(call('cargarListaProveedor', { proveedor: a.proveedor, texto: st.texto, formato: st.formato, origen: st.origen }));
+        S.lst = null;
+        abrirModal(`<h2>${ico('check')} Lista de ${esc(a.proveedor)} guardada</h2><p class="sub">${r.filas.toLocaleString('es-VE')} códigos · ${r.emparejadas.toLocaleString('es-VE')} emparejados con artículos · ${r.sinEmparejar.toLocaleString('es-VE')} solo en la lista del proveedor.</p>
+          ${r.cambios.length ? `<h3 style="margin-top:12px">Precios de lista distintos al Costo 1 actual (${r.cambios.length})</h3><div class="tabla-cont"><table><thead><tr><th>Código</th><th class="num">Costo 1</th><th class="num">Lista</th><th class="num">Variación</th></tr></thead><tbody>
+            ${r.cambios.map(x => `<tr><td class="mono">${esc(x.codigoInterno)} · ${esc(x.codigo)}</td><td class="num">${usd(x.costo1, 4)}</td><td class="num">${usd(x.lista, 4)}</td><td class="num"><span class="var-costo ${x.variacion > 0 ? 'sube' : 'baja'}">${pct(x.variacion)}</span></td></tr>`).join('')}</tbody></table></div>
+            <p class="nota">El costo de los artículos no cambia al cargar una lista: cambia cuando se registra la compra.</p>` : ''}
+          <div style="display:flex;justify-content:flex-end;margin-top:12px"><button class="btn" data-cerrar>Cerrar</button></div>`, 760);
+        vListas(v);
+      } catch (e) { fallo(e); }
+    };
+  };
+  if (st.an) pintarAn();
+}
+
+/** Resultados de las listas de proveedores (también desde Búsqueda). */
+async function buscarListasEn(q, sel, proveedor) {
+  const caja = $(sel); if (!caja) return;
+  if (!String(q || '').trim()) { caja.innerHTML = ''; return; }
+  let r;
+  try { r = await call('buscarEnListas', q, proveedor || ''); } catch (e) { caja.innerHTML = `<p class="nota peligro">${esc(e.message)}</p>`; return; }
+  const costo = r.some(x => x.precioLista !== undefined);
+  caja.innerHTML = !r.length ? `<p class="det" style="margin-top:8px">Ningún proveedor tiene «${esc(q)}» en su lista vigente.</p>` : `<div class="tabla-cont" style="margin-top:8px"><table><thead><tr><th>Proveedor</th><th>Código</th><th>Descripción</th>
+      ${costo ? '<th class="num">Precio de lista $</th>' : ''}<th class="num">Precio posible</th><th>Lista del</th><th></th></tr></thead><tbody>
+    ${r.map(x => { const f = x.itemId && itemDe(x.itemId); return `<tr class="item-prov" style="--c:${esc(x.color)}"><td>${x.proveedor ? provTag(x.proveedor) : `<span class="prov" style="--c:${esc(x.color)}"></span>`}</td><td class="mono"><b>${esc(x.codigo)}</b></td><td>${esc(x.descripcion)}</td>
+      ${costo ? `<td class="num">${usd(x.precioLista, 2)}</td>` : ''}<td class="num">${preciosHtml(x.sugerido1, x.sugerido2)}</td><td>${esc(x.fechaLista)}</td>
+      <td>${f ? `<span class="est OK" title="Ya es un artículo del sistema">${esc(val(f, 'CI'))}</span>` : '<span class="det">no está en el sistema</span>'}</td></tr>`; }).join('')}</tbody></table></div>
+    <p class="det">El precio posible se calcula con los márgenes del proveedor; confirma existencia y precio con compras antes de ofrecerlo.</p>`;
+}
+
+/* ─────────── Pedidos a proveedores ─────────── */
+const PEDIDO_TXT = { BORRADOR: 'Borrador', ENVIADO: 'Enviado', RECIBIDO_PARCIAL: 'Recibido en parte', RECIBIDO: 'Recibido', CERRADO: 'Cerrado con faltantes', ANULADO: 'Anulado' };
+
+async function vPedidos(v) {
+  try { await conCarga(proveedoresCompra()); } catch (e) { return fallo(e); }
+  const f = S.pdFiltro = S.pdFiltro || { estado: '', proveedor: '' };
+  v.innerHTML = `<div class="cabecera"><div><h2>Pedidos a proveedores</h2><small>Sugeridos con la existencia, las ventas de los últimos 90 días, las ventas perdidas y la lista del proveedor. Al llegar la mercancía se registra la compra desde el pedido.</small></div>
+      <div class="espacio"></div>${puede('pedido_proveedor') ? `<button class="btn primario" id="pdNuevo">${ico('nuevo')} Nuevo pedido</button>` : ''}</div>
+    <div class="panel fila-form"><label>Estado<select id="pdE"><option value="">Todos</option>${Object.entries(PEDIDO_TXT).map(([k, t]) => `<option value="${k}" ${k === f.estado ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label style="flex:2">Proveedor<select id="pdP"><option value="">Todos</option>${S.provs.map(p => `<option ${p.nombre === f.proveedor ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}</select></label></div><div id="pdRes"></div>`;
+  const cargar = async () => {
+    f.estado = $('#pdE').value; f.proveedor = $('#pdP').value;
+    let l;
+    try { l = await conCarga(call('listarPedidos', f)); } catch (e) { return fallo(e); }
+    $('#pdRes').innerHTML = !l.length ? vacio('No hay pedidos.', 'bolsa') : `<div class="tabla-cont"><table><thead><tr><th>Número</th><th>Fecha</th><th>Tienda</th><th>Proveedor</th><th class="num">Total estimado $</th><th>Estado</th><th>Compras</th><th></th></tr></thead><tbody>
+      ${l.map(p => `<tr><td class="mono"><b>${esc(p.numero)}</b></td><td>${esc(p.fecha)}<div class="det">${esc(p.usuario)}</div></td><td>${esc(p.sede)}</td><td>${provTag(p.proveedor)}</td><td class="num">${usd(p.total)}</td>
+        <td><span class="est ${p.estado}">${PEDIDO_TXT[p.estado]}</span></td><td class="mono det">${esc(p.compras)}</td><td><button class="btn chico" data-ver="${p.id}">Ver</button></td></tr>`).join('')}</tbody></table></div>`;
+    $$('#pdRes [data-ver]').forEach(b => b.onclick = () => detallePedido(Number(b.dataset.ver), cargar));
+  };
+  $('#pdE').onchange = cargar; $('#pdP').onchange = cargar;
+  if ($('#pdNuevo')) $('#pdNuevo').onclick = () => editarPedido(null, cargar);
+  cargar();
+}
+
+/** Armar o editar un pedido en borrador. */
+function editarPedido(p, alTerminar) {
+  const ped = p ? { id: p.id, proveedor: p.proveedor, observacion: p.observacion, items: p.items.map(i => Object.assign({}, i)) } : { id: 0, proveedor: '', observacion: '', items: [] };
+  const sede = p ? p.sede : S.sede;
+  abrirModal(`<h2>${p ? 'Editar ' + esc(p.numero) : 'Nuevo pedido'} · ${esc(sede)}</h2>
+    <div class="fila-form" style="margin-top:10px"><label style="flex:1">Proveedor<select id="epP"><option value="">— Selecciona —</option>${S.provs.filter(x => x.activo).map(x => `<option ${x.nombre === ped.proveedor ? 'selected' : ''}>${esc(x.nombre)}</option>`).join('')}</select></label>
+      <button class="btn" id="epSug" title="Ítems con poca existencia frente a lo vendido y los pedidos estando agotados">✨ Sugerir</button></div>
+    <div class="fila-form" style="margin-top:8px"><label style="flex:2">Agregar artículo ${pickerHtml('epPick', 'Selecciona primero el proveedor')}</label>
+      <label style="flex:1">O buscar en la lista del proveedor<input id="epL" placeholder="Código o descripción y Enter"></label></div><div id="epLR"></div>
+    <div id="epItems" style="margin-top:10px"></div>
+    <label style="margin-top:8px">Observación<input id="epObs" value="${esc(ped.observacion)}"></label>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn" data-cerrar>Cancelar</button><button class="btn primario" id="epOk">Guardar borrador</button></div>`, 1100);
+  const pick = activarPicker('epPick', id => {
+    if (!ped.proveedor) return aviso('Primero selecciona el proveedor.', 'error');
+    const f = itemDe(id);
+    const ya = ped.items.find(i => i.itemId === id);
+    if (ya) ya.cantidad++; else ped.items.push({ itemId: id, codigo: f ? val(f, 'CP') : '', descripcion: f ? val(f, 'DESC') : '', cantidad: 1, precio: f && S.cat.i.C1 !== undefined ? Number(val(f, 'C1')) || 0 : 0, origen: 'MANUAL' });
+    pintar();
+  }, { proveedor: () => ped.proveedor, almacen: () => sede });
+  const pintar = () => {
+    pick.disabled = !ped.proveedor;
+    const tot = ped.items.reduce((s, i) => s + (Number(i.cantidad) || 0) * (Number(i.precio) || 0), 0);
+    $('#epItems').innerHTML = !ped.items.length ? '<div class="vacio">Agrega artículos o usa «Sugerir».</div>' : `<div class="tabla-cont" style="max-height:340px"><table><thead><tr><th>Artículo</th><th>Descripción</th><th class="num">Existencia ${esc(sede)}</th><th class="num">Vendidas 90 d</th><th class="num">Cantidad</th><th class="num">Precio $</th><th class="num">Importe</th><th></th></tr></thead><tbody>
+      ${ped.items.map((i, n) => `<tr><td>${i.itemId ? `<span class="mono">${esc(i.codigoInterno || (itemDe(i.itemId) ? val(itemDe(i.itemId), 'CI') : ''))}</span>` : '<span class="est PENDIENTE">no es artículo</span>'}<div class="mono"><b>${esc(i.codigo)}</b></div></td>
+        <td>${esc(i.descripcion)}${i.origen === 'VENTA_PERDIDA' ? `<div class="det error">pedido agotado ${i.perdidas || ''} vez/veces</div>` : ''}</td>
+        <td class="num">${i.itemId ? stockDe(i.itemId, sede) : ''}</td><td class="num">${i.vendidas90 !== undefined ? i.vendidas90 : ''}</td>
+        <td class="num"><input class="cant" type="number" min="0" step="1" value="${i.cantidad}" data-n="${n}" data-k="cantidad"></td>
+        <td class="num"><input class="cant" style="width:90px" type="number" min="0" step="0.01" value="${i.precio}" data-n="${n}" data-k="precio"></td>
+        <td class="num">${usd((Number(i.cantidad) || 0) * (Number(i.precio) || 0))}</td><td><button class="btn chico rojo" data-q="${n}">✕</button></td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="6" class="num"><b>Total estimado</b></td><td class="num"><b>$ ${usd(tot)}</b></td><td></td></tr></tfoot></table></div>`;
+    $$('#epItems input[data-k]').forEach(x => x.onchange = () => { ped.items[x.dataset.n][x.dataset.k] = Math.max(0, Number(x.value) || 0); pintar(); });
+    $$('#epItems [data-q]').forEach(b => b.onclick = () => { ped.items.splice(Number(b.dataset.q), 1); pintar(); });
+  };
+  $('#epP').onchange = () => {
+    if (ped.items.length && $('#epP').value !== ped.proveedor && !confirm('Cada pedido es de un solo proveedor. ¿Vaciar los artículos?')) { $('#epP').value = ped.proveedor; return; }
+    if ($('#epP').value !== ped.proveedor) ped.items = [];
+    ped.proveedor = $('#epP').value; pintar();
+  };
+  $('#epSug').onclick = async () => {
+    if (!ped.proveedor) return aviso('Primero selecciona el proveedor.', 'error');
+    try {
+      const s = await conCarga(call('sugerirPedido', { sede, proveedor: ped.proveedor }));
+      let n = 0;
+      s.lineas.forEach(l => { if (!ped.items.some(i => i.itemId === l.itemId)) { ped.items.push(l); n++; } });
+      aviso(n ? `${n} artículos sugeridos (cubren ${s.meses} meses de venta).` : 'No hay sugerencias: la existencia cubre lo que se vende.', n ? 'ok' : '');
+      pintar();
+    } catch (e) { fallo(e); }
+  };
+  $('#epL').onkeydown = async e => {
+    if (e.key !== 'Enter') return;
+    if (!ped.proveedor) return aviso('Primero selecciona el proveedor.', 'error');
+    let r;
+    try { r = await call('buscarEnListas', $('#epL').value, ped.proveedor); } catch (err) { return fallo(err); }
+    $('#epLR').innerHTML = !r.length ? '<p class="det">No está en la lista vigente del proveedor.</p>' : `<div class="lista-simple" style="max-height:160px;overflow:auto">${r.map((x, n) => `<div><div style="flex:1"><b class="mono">${esc(x.codigo)}</b> ${esc(x.descripcion)}</div><b>$ ${usd(x.precioLista, 2)}</b><button class="btn chico" data-al="${n}">Agregar</button></div>`).join('')}</div>`;
+    $$('#epLR [data-al]').forEach(b => b.onclick = () => {
+      const x = r[Number(b.dataset.al)];
+      if (!ped.items.some(i => i.codigo === x.codigo)) ped.items.push({ itemId: x.itemId || 0, codigo: x.codigo, descripcion: x.descripcion, cantidad: 1, precio: x.precioLista || 0, origen: 'LISTA' });
+      $('#epLR').innerHTML = ''; $('#epL').value = ''; pintar();
+    });
+  };
+  $('#epOk').onclick = async () => {
+    try {
+      const r = await conCarga(call('guardarPedido', { id: ped.id, sede, proveedor: ped.proveedor, observacion: $('#epObs').value,
+        items: ped.items.map(i => ({ itemId: i.itemId, codigo: i.codigo, descripcion: i.descripcion, cantidad: i.cantidad, precio: i.precio, origen: i.origen })) }));
+      aviso(`Pedido ${r.numero} guardado ($ ${usd(r.total)}).`, 'ok');
+      detallePedido(r.id, alTerminar);
+      if (alTerminar) alTerminar();
+    } catch (e) { fallo(e); }
+  };
+  pintar();
+}
+
+async function detallePedido(id, alTerminar) {
+  let p;
+  try { p = await conCarga(call('getPedido', id)); } catch (e) { return fallo(e); }
+  const abierto = ['ENVIADO', 'RECIBIDO_PARCIAL', 'BORRADOR'].includes(p.estado);
+  const conFaltantes = ['ENVIADO', 'RECIBIDO_PARCIAL'].includes(p.estado) && p.items.some(i => i.faltante > 0);
+  abrirModal(`<div class="cabecera"><div><small class="mono">${esc(p.numero)} · ${esc(p.sede)}</small><h2>${provTag(p.proveedor, true)} Pedido</h2><small>${esc(p.fecha)} por ${esc(p.usuario)}${p.fechaEnvio ? ' · enviado ' + esc(p.fechaEnvio) : ''}${p.compras ? ' · compras ' + esc(p.compras) : ''}</small></div>
+      <div class="espacio"></div><span class="est ${p.estado}">${PEDIDO_TXT[p.estado]}</span></div>
+    ${p.motivoAnulacion ? `<p class="nota peligro">Anulado: ${esc(p.motivoAnulacion)}</p>` : ''}${p.observacion ? `<p class="nota">${esc(p.observacion)}</p>` : ''}
+    ${p.motivoCierre ? `<p class="nota">Cerrado: ${esc(p.motivoCierre)}</p>` : ''}${p.dePedido ? `<p class="det">Viene de los faltantes del pedido <b class="mono">${esc(p.dePedido)}</b>.</p>` : ''}
+    ${efectividadHtml(p)}
+    <div class="tabla-cont"><table><thead><tr><th>Artículo</th><th>Descripción</th><th class="num">Pedido</th><th class="num">Recibido</th><th class="num">Negado</th><th class="num">Falta</th><th class="num">Precio $</th><th class="num">Importe</th></tr></thead><tbody>
+      ${p.items.map(i => `<tr><td>${i.itemId ? `<span class="mono">${esc(i.codigoInterno)}</span>` : '<span class="est PENDIENTE">no es artículo</span>'}<div class="mono"><b>${esc(i.codigo)}</b></div></td><td>${esc(i.descripcion)}<div class="det">${esc(i.aplicacion)}</div></td>
+        <td class="num">${i.cantidad}</td><td class="num">${i.recibida || ''}</td><td class="num ${i.negada ? 'rojo' : ''}">${i.negada || ''}${i.pasadaA ? `<div class="det mono">→ ${esc(i.pasadaA)}</div>` : ''}</td><td class="num ${i.faltante && p.estado !== 'BORRADOR' && p.estado !== 'ENVIADO' ? 'rojo' : ''}">${i.faltante || '✔'}</td><td class="num">${usd(i.precio)}</td><td class="num">${usd(i.cantidad * i.precio)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="7" class="num"><b>Total estimado</b></td><td class="num"><b>$ ${usd(p.total)}</b></td></tr></tfoot></table></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;flex-wrap:wrap">
+      <button class="btn" id="dpImp">${ico('imprimir')} Imprimir</button><button class="btn" id="dpXls">${ico('libro')} Excel</button><button class="btn" id="dpCsv">${ico('libro')} CSV</button>
+      ${conFaltantes && puede('pedido_proveedor') ? '<button class="btn" id="dpPasar">Pasar faltantes a otro pedido</button><button class="btn" id="dpCerrar">Cerrar faltantes</button>' : ''}
+      ${p.estado === 'BORRADOR' && puede('pedido_proveedor') ? `<button class="btn" id="dpEd">${ico('lapiz')} Editar</button><button class="btn primario" id="dpEnv">Marcar como enviado</button>` : ''}
+      ${abierto && p.estado !== 'BORRADOR' && puede('compra_registrar') ? '<button class="btn verde" id="dpComp">Registrar la compra (llegó la mercancía)</button>' : ''}
+      ${abierto && puede('pedido_proveedor') ? '<button class="btn rojo" id="dpAn">Anular</button>' : ''}<button class="btn" data-cerrar>Cerrar</button></div>`, 1050);
+  $('#dpImp').onclick = () => imprimirPedido(p);
+  $('#dpXls').onclick = () => descargarXlsx('pedido-' + p.numero, filasPedidoExcel(p, true), [20, 50, 10, 12, 14]);
+  $('#dpCsv').onclick = () => csvDescargar('pedido-' + p.numero, filasPedidoExcel(p, false));
+  if ($('#dpCerrar')) $('#dpCerrar').onclick = async () => {
+    const n = p.items.reduce((s, i) => s + i.faltante, 0);
+    const m = await pedirTexto(`Cerrar faltantes de ${p.numero}`, `Las ${n} unidades que faltan quedan como negadas por el proveedor y el pedido se cierra. Motivo`, { boton: 'Cerrar faltantes', clase: 'rojo', minimo: 5 });
+    if (m === null) return;
+    try { await conCarga(call('cerrarFaltantesPedido', id, m)); aviso('Faltantes cerrados.', 'ok'); detallePedido(id, alTerminar); if (alTerminar) alTerminar(); } catch (e) { fallo(e); }
+  };
+  if ($('#dpPasar')) $('#dpPasar').onclick = () => pasarFaltantesDlg(p, alTerminar);
+  if ($('#dpEd')) $('#dpEd').onclick = () => editarPedido(p, alTerminar);
+  if ($('#dpEnv')) $('#dpEnv').onclick = async () => { try { await conCarga(call('enviarPedido', id)); aviso('Pedido marcado como enviado.', 'ok'); detallePedido(id, alTerminar); if (alTerminar) alTerminar(); } catch (e) { fallo(e); } };
+  if ($('#dpAn')) $('#dpAn').onclick = async () => {
+    const m = await pedirTexto('Anular ' + p.numero, 'Motivo', { boton: 'Anular pedido', clase: 'rojo', minimo: 5 });
+    if (m === null) return;
+    try { await conCarga(call('anularPedido', id, m)); cerrarModal(); aviso('Pedido anulado.', 'ok'); if (alTerminar) alTerminar(); } catch (e) { fallo(e); }
+  };
+  if ($('#dpComp')) $('#dpComp').onclick = () => {
+    if (p.sede !== S.sede) return aviso(`La compra se registra en ${p.sede}: cambia de tienda arriba.`, 'error');
+    const pend = p.items.filter(i => i.faltante > 0 && i.itemId);
+    const sinArt = p.items.filter(i => i.faltante > 0 && !i.itemId);
+    const c = compraVacia();
+    defectosProveedor(c, p);
+    Object.assign(c, { proveedor: p.proveedor, condicion: 'CREDITO', dias: p.diasCredito || S.ini.diasCreditoProveedor, observacion: 'Pedido ' + p.numero, pedidoId: p.id, pedidoNumero: p.numero,
+      items: pend.map(i => ({ itemId: i.itemId, cantidad: i.faltante, costo: i.precio || '' })) });
+    S.compra = c; S.compraTab = 'nueva';
+    cerrarModal();
+    if (sinArt.length) aviso(`${sinArt.length} línea(s) del pedido no son artículos del sistema (${sinArt.map(i => i.codigo).join(', ')}): créalas con «Artículo nuevo» si llegaron.`, '');
+    ir('compras');
+  };
+}
+
+/** v3.7: filas del pedido para Excel o CSV (código del proveedor, descripción, cantidad, costo e importe, más el total). */
+function filasPedidoExcel(p, xlsx) {
+  const n = v => xlsx ? { v: Math.round((Number(v) || 0) * 100) / 100, m: true } : numCsv(v);
+  const b = v => xlsx ? { v, b: true } : v;
+  return [[b('Pedido'), p.numero], [b('Proveedor'), p.proveedor], [b('Tienda'), p.sede + (p.sedeNombre ? ' · ' + p.sedeNombre : '')], [b('Fecha'), p.fecha], [],
+    [b('Código proveedor'), b('Descripción'), b('Cantidad'), b('Costo $'), b('Importe $')]]
+    .concat(p.items.map(i => [i.codigo, i.descripcion, i.cantidad, n(i.precio), n(i.cantidad * i.precio)]))
+    .concat([['', b('Total'), xlsx ? { v: p.items.reduce((s, i) => s + i.cantidad, 0), b: true } : p.items.reduce((s, i) => s + i.cantidad, 0), '', xlsx ? { v: Math.round(p.total * 100) / 100, b: true, m: true } : numCsv(p.total)]]);
+}
+
+/** v3.7: efectividad del pedido (unidades despachadas, artículos completos y lo que llegó sin pedirse). */
+function efectividadHtml(p) {
+  const e = p.efectividad;
+  if (!e) return '';
+  const tono = v => v >= 90 ? 'verde' : v >= 70 ? 'ambar' : 'rojo';
+  return `<div class="kpis" style="margin:10px 0">
+    <div class="kpi mini ${tono(e.pctUnidades)}"><div class="t">Unidades despachadas</div><b>${usd(e.pctUnidades, 1)} %</b><div class="var">${e.despachadas} de ${e.pedidas}${e.negadas ? ` · ${e.negadas} negadas o pendientes` : ''}</div></div>
+    <div class="kpi mini ${tono(e.pctCompletos)}"><div class="t">Artículos completos</div><b>${usd(e.pctCompletos, 1)} %</b><div class="var">${e.completos} de ${e.articulos}</div></div>
+    <div class="kpi mini ${e.extraArticulos ? 'ambar' : ''}"><div class="t">Llegó sin pedirse</div><b>${e.extraArticulos} art.</b><div class="var">${e.extraUnidades} unidades</div></div></div>`;
+}
+
+/** v3.7: pasa lo negado a un pedido nuevo, al mismo proveedor o a otro (con el artículo equivalente). */
+function pasarFaltantesDlg(p, alTerminar) {
+  const falt = p.items.filter(i => i.faltante > 0);
+  abrirModal(`<h2>Pasar faltantes de ${esc(p.numero)}</h2>
+    <p class="det">Se crea un pedido nuevo en borrador con lo que no llegó (${falt.length} artículo(s), ${falt.reduce((s, i) => s + i.faltante, 0)} unidades) y este pedido se cierra.
+      Con otro proveedor se usa su artículo equivalente (mismo código RCH) con su código y costo; lo que no tenga equivalente pasa con la descripción para completarlo a mano.</p>
+    <label>Proveedor del pedido nuevo<select id="pfP">${S.provs.filter(x => x.activo || x.nombre === p.proveedor).map(x => `<option ${x.nombre === p.proveedor ? 'selected' : ''}>${esc(x.nombre)}</option>`).join('')}</select></label>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button class="btn" data-cerrar>Cancelar</button><button class="btn primario" id="pfOk">Crear pedido nuevo</button></div>`, 560);
+  $('#pfOk').onclick = async () => {
+    try {
+      const r = await conCarga(call('pasarFaltantesPedido', { id: p.id, proveedor: $('#pfP').value }));
+      aviso(`Pedido ${r.numero} creado con ${r.lineas} línea(s)${r.sinEquivalente ? `; ${r.sinEquivalente} sin artículo equivalente: complétalas al editar` : ''}.`, 'ok');
+      if (alTerminar) alTerminar();
+      detallePedido(r.id, alTerminar);
+    } catch (e) { fallo(e); }
+  };
+}
+
+function imprimirPedido(p) {
+  const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(p.numero)}</title><style>${ESTILO_DOC}</style></head><body>
+    <div class="cab"><div><h1>${esc(p.empresa)}</h1><div>${esc(p.sedeNombre)} ${p.sedeRazon ? '· ' + esc(p.sedeRazon) : ''} ${p.sedeRif ? '· RIF ' + esc(p.sedeRif) : ''}</div><div>Pedido a proveedor</div></div>
+      <div style="text-align:right"><h1>${esc(p.numero)}</h1><div>${esc(p.fecha)}</div></div></div>
+    <div class="g"><div><b>Proveedor:</b> ${esc(p.proveedor)}</div><div><b>Tienda que recibe:</b> ${esc(p.sede)}</div>${p.observacion ? `<div><b>Observación:</b> ${esc(p.observacion)}</div>` : ''}</div>
+    <table><thead><tr><th class="solo-carta">#</th><th>Código</th><th>Descripción</th><th class="n">Cant.</th><th class="n solo-carta">Precio $</th><th class="n solo-carta">Importe $</th></tr></thead><tbody>
+    ${p.items.map((i, n) => `<tr><td class="solo-carta">${n + 1}</td><td>${esc(i.codigo)}</td><td>${esc(i.descripcion)}</td><td class="n">${i.cantidad}</td><td class="n solo-carta">${usd(i.precio)}</td><td class="n solo-carta">${usd(i.cantidad * i.precio)}</td></tr>`).join('')}</tbody></table>
+    <table class="tot solo-carta"><tr class="g2"><td>Total estimado</td><td class="n">$ ${usd(p.total)}</td></tr></table>
+    <p>Unidades: <b>${p.items.reduce((s, i) => s + i.cantidad, 0)}</b></p><div class="f"><div>Elaborado por</div><div>Aprobado por</div></div></body></html>`;
+  vistaImpresion('Pedido ' + p.numero, 'Vista previa del pedido', doc, { ticket: true, wa: { tipo: 'Pedido', documento: p.numero, proveedor: p.proveedor,
+    mensaje: `Buen día. Le enviamos el pedido ${p.numero} de ${p.empresa} (${p.sedeNombre}): ${p.items.length} artículos, ${p.items.reduce((s, i) => s + i.cantidad, 0)} unidades. Por favor, confirme disponibilidad y precios.` } });
+}
+</script>

@@ -1,0 +1,145 @@
+<script>
+/* ERP Repuestos Chinos v2 — Inicio: ventas, cobranza, inventario, tránsito, compras y cuentas por pagar, alertas de costo y pendientes */
+'use strict';
+
+async function vInicio(v) {
+  const hora = new Date().getHours();
+  const saludo = hora < 12 ? 'Buenos días' : hora < 19 ? 'Buenas tardes' : 'Buenas noches';
+  const varias = S.ses.verOtras || S.ses.sedes[0] === '*' || S.ses.sedes.length > 1;
+  S.panelSede = S.panelSede === undefined ? S.sede : S.panelSede;
+  v.innerHTML = `<div class="cabecera saludo"><div><h2>${saludo}, ${esc(String(S.ses.nombre).split(' ')[0])}</h2>
+      <small>Así está ${S.panelSede ? 'la tienda ' + esc(S.panelSede) : 'el inventario en todas tus tiendas'} hoy, ${new Date().toLocaleDateString('es-VE', { weekday: 'long', day: 'numeric', month: 'long' })}.</small></div>
+      <div class="espacio"></div>
+      ${varias ? `<div class="segmento" id="inSede"><button data-s="${esc(S.sede)}" class="${S.panelSede ? 'activo' : ''}">${esc(S.sede)}</button><button data-s="" class="${S.panelSede ? '' : 'activo'}">Todas</button></div>` : ''}</div>
+    <div id="inCont"><div class="panel vacio">${ico('grafico')}Cargando indicadores…</div></div>`;
+  $$('#inSede button').forEach(b => b.onclick = () => { S.panelSede = b.dataset.s; vInicio(v); });
+  let p;
+  try { p = await call('getPanel', S.panelSede); } catch (e) { $('#inCont').innerHTML = vacio(esc(e.message), 'alerta'); return; }
+  if (S.vista !== 'inicio') return;
+  const inv = p.inventario, kpis = [];
+  const ve = p.ventas;
+  if (ve) {
+    kpis.push(`<div class="kpi verde clic" data-ir="notas"><div class="t">Ventas de hoy${ve.soloHoy ? ' · ' + esc(S.panelSede || 'tus tiendas') : ''} ${ico('carrito')}</div><b>$ ${usd(ve.hoy)}</b>
+      <div class="var">${ve.hoyN} notas${ve.utilidadHoy !== undefined ? ` · utilidad $ ${usd(ve.utilidadHoy)}` : ''}${ve.hoy ? ` · ${usd(ve.hoyDivisas / ve.hoy * 100, 0)} % en divisas` : ''}</div></div>`);
+    if (ve.mes !== undefined) kpis.push(`<div class="kpi clic" data-ir="notas"><div class="t">Ventas del mes ${ico('grafico')}</div><b>$ ${usd(ve.mes)}</b><div class="var">${ve.mesN} notas${ve.utilidadMes !== undefined ? ` · utilidad $ ${usd(ve.utilidadMes)}` : ''}</div></div>`);
+    if (ve.porCobrar !== undefined) kpis.push(`<div class="kpi ${ve.vencido > 0 ? 'rojo' : 'ambar'} clic" data-ir="cxc"><div class="t">Por cobrar a clientes ${ico('dolar')}</div><b>$ ${usd(ve.porCobrar)}</b><div class="var">${ve.clientesDeuda} clientes${ve.vencido ? ` · <span class="baja">vencido $ ${usd(ve.vencido)}</span>` : ''}</div></div>`);
+  }
+  kpis.push(`<div class="kpi clic" data-ir="buscar"><div class="t">${p.dinero ? 'Valor del inventario (Costo 1)' : 'Unidades en inventario'} ${ico('caja')}</div>
+    <b>${p.dinero ? '$ ' + usd(inv.valor) : inv.unidades.toLocaleString('es-VE')}</b><div class="var">${p.dinero ? inv.unidades.toLocaleString('es-VE') + ' unidades · ' : ''}${inv.items.toLocaleString('es-VE')} ítems${inv.negativos ? ` · <span class="baja">${inv.negativos} saldos negativos</span>` : ''}</div></div>`);
+  kpis.push(`<div class="kpi azul clic" data-ir="traslados"><div class="t">Mercancía en tránsito ${ico('camion')}</div><b>${p.transito.unidades.toLocaleString('es-VE')} und</b>
+    <div class="var">${p.dinero ? '$ ' + usd(p.transito.valor) + ' a Costo 1' : 'entre tiendas'}</div></div>`);
+  if (p.compras && p.compras.mes !== undefined) {
+    kpis.push(`<div class="kpi clic" data-ir="compras"><div class="t">Compras del mes ${ico('bolsa')}</div><b>$ ${usd(p.compras.mes)}</b><div class="var">${p.compras.mesN} compras${p.compras.descuentosMes ? ` · descuentos $ ${usd(p.compras.descuentosMes)}` : ''}</div></div>`);
+    kpis.push(`<div class="kpi ${p.compras.vencido > 0 ? 'rojo' : 'ambar'} clic" data-ir="cxp"><div class="t">Por pagar a proveedores ${ico('cartera')}</div><b>$ ${usd(p.compras.saldo)}</b><div class="var">Vence en 7 días: $ ${usd(p.compras.porVencer)}${p.compras.vencido ? ` · <span class="baja">vencido $ ${usd(p.compras.vencido)}</span>` : ''}</div></div>`);
+  } else if (p.compras) {
+    kpis.push(`<div class="kpi clic" data-ir="compras"><div class="t">Compras del mes ${ico('bolsa')}</div><b>${p.compras.mesN}</b><div class="var">compras registradas</div></div>`);
+  }
+  if (esAdmin() && S.ini.tasa) {
+    const t = S.ini.tasa;
+    kpis.push(`<div class="kpi ${t.faltan && t.faltan.length ? 'ambar' : ''}"><div class="t">Tasas del día ${ico('dolar')}</div><b>Impl. ${t.implicita ? usd(t.implicita) : '—'}</b>
+      <div class="var">BCV ${usd(t.usada)} · € ${t.euro ? usd(t.euro) : '—'} · USDT ${t.usdt ? usd(t.usdt) : '—'}${t.implicitaPct ? ` · BCV + ${usd(t.implicitaPct)} %` : ''}${t.faltan && t.faltan.length ? ` · <span class="baja">faltan ${esc(t.faltan.join(', '))}</span>` : ''}</div></div>`);
+  }
+  if (p.alertas) kpis.push(`<div class="kpi ${p.alertas.total ? 'ambar' : 'verde'} clic" data-ir="alertas"><div class="t">Alertas de costo ${ico('alerta')}</div><b>${p.alertas.total}</b>
+    <div class="var">${p.alertas.total ? `<span class="sube">${ico('sube')} ${p.alertas.suben} subieron</span> · <span class="baja">${ico('baja')} ${p.alertas.bajan} bajaron</span>` : 'todo revisado'}</div></div>`);
+
+  const cobros = ve && ve.cobrosHoy ? `<div class="panel" style="margin-top:12px"><h3>${ico('dolar')} Cobrado hoy por método y punto de venta</h3>
+    ${ve.cobrosHoy.length ? `<table class="mini-tabla"><thead><tr><th>Método</th><th class="num">Cobros</th><th class="num">Monto</th><th class="num">En $</th></tr></thead><tbody>
+      ${ve.cobrosHoy.map(x => `<tr><td>${esc(x.metodo)}${x.banco ? `<div class="det">${esc(x.banco)}</div>` : ''}</td><td class="num">${x.n}</td><td class="num">${x.moneda === 'BS' ? 'Bs ' + usd(x.monto) : '$ ' + usd(x.monto)}</td><td class="num">$ ${usd(x.usd)}</td></tr>`).join('')}
+      <tr><td><b>Total</b></td><td class="num"><b>${ve.cobrosHoy.reduce((a, x) => a + x.n, 0)}</b></td><td></td><td class="num"><b>$ ${usd(ve.cobrosHoy.reduce((a, x) => a + x.usd, 0))}</b></td></tr></tbody></table>` : '<p class="det">Todavía no hay cobros hoy.</p>'}</div>` : '';
+  const pend = [];
+  const fila = (n, fondo, color, titulo, det, destino, boton) => `<div><span class="pos-n" style="background:var(--${fondo});color:var(--${color})">${n}</span><div style="flex:1"><b>${titulo}</b><div class="det">${det}</div></div><button class="btn chico" data-ir="${destino}">${boton}</button></div>`;
+  const pe = p.pendientes;
+  if (p.miCaja === null) pend.push(fila(ico('billete'), 'ambar-suave', 'ambar', 'La caja de la tienda está cerrada', 'Ábrela con el fondo del día para que todos puedan cobrar', 'caja', 'Abrir caja'));
+  else if (p.miCaja && !p.miCaja.deHoy) pend.push(fila(ico('alerta'), 'rojo-suave', 'rojo', 'La caja de la tienda es de un día anterior', `${esc(p.miCaja.numero)} sigue abierta: ciérrala y abre la de hoy`, 'caja', 'Cerrar'));
+  if (pe.cierres) pend.push(fila(pe.cierres, 'rojo-suave', 'rojo', 'Cierres de caja con diferencia', 'Revisa lo que explicó el cajero y márcalos como revisados', 'caja', 'Revisar'));
+  if (pe.cajasAbiertas) pend.push(fila(pe.cajasAbiertas, 'ambar-suave', 'ambar', 'Cajas abiertas de días anteriores', 'Cajeros que no cerraron su caja', 'caja', 'Ver'));
+  if (pe.lotesAtrasados && pe.lotesAtrasados.n) pend.unshift(fila(pe.lotesAtrasados.n, 'rojo-suave', 'rojo', 'Lotes de punto de venta sin liquidar',
+    `<b>Más de ${pe.lotesAtrasados.dias} días hábiles</b> y el banco no los ha abonado: ${bs(pe.lotesAtrasados.monto)}. Revisa con el banco`, 'bancos', 'Liquidar'));
+  else if (pe.lotes) pend.push(fila(pe.lotes, 'azul-suave', 'azul', 'Lotes de punto de venta por liquidar', 'Anota lo que abonó el banco por cada terminal', 'bancos', 'Liquidar'));
+  if (pe.pagosSN && pe.pagosSN.n) pend.unshift(fila(pe.pagosSN.n, pe.pagosSN.viejos ? 'rojo-suave' : 'azul-suave', pe.pagosSN.viejos ? 'rojo' : 'azul', 'Pagos de clientes sin notificar',
+    pe.pagosSN.viejos ? `<b>${pe.pagosSN.viejos} con más de ${pe.pagosSN.dias} días sin cruzar</b>: búscalos con el cliente y crúzalos con su nota` : 'Están en el banco: crúzalos con la nota del cliente al cobrar', 'pagossn', 'Ver'));
+  if (pe.zelleProveedor) pend.push(fila(pe.zelleProveedor, 'azul-suave', 'azul', 'Zelle de clientes a proveedores', 'Aplícalos a una factura de compra del proveedor', 'bancos', 'Aplicar'));
+  if (pe.garantias) pend.push(fila(pe.garantias, 'ambar-suave', 'ambar', 'Garantías por resolver', 'Piezas dañadas para reclamar al proveedor', 'garantias', 'Ver'));
+  if (pe.ajustes) pend.push(fila(pe.ajustes, 'ambar-suave', 'ambar', 'Ajustes por autorizar', 'Esperan la aprobación de un supervisor', 'ajustes', 'Revisar'));
+  if (pe.solicitudes) pend.push(fila(pe.solicitudes, 'ambar-suave', 'ambar', 'Solicitudes de mercancía', 'Otras tiendas te piden mercancía: apruébalas o recházalas', 'traslados', 'Aprobar'));
+  if (pe.traslados) pend.push(fila(pe.traslados, 'azul-suave', 'azul', 'Traslados por recibir', 'Mercancía en camino a la tienda', 'traslados', 'Recibir'));
+  if (pe.diferencias) pend.push(fila(pe.diferencias, 'rojo-suave', 'rojo', 'Diferencias de traslado', 'Unidades que no llegaron y siguen en TRÁNSITO', 'traslados', 'Resolver'));
+  if (pe.enviados) pend.push(fila(pe.enviados, 'azul-suave', 'azul', 'Traslados enviados sin recibir', 'Salieron de la tienda y aún no los confirma el destino', 'traslados', 'Ver'));
+  if (p.compras && p.compras.vencido > 0) pend.push(fila(ico('alerta'), 'rojo-suave', 'rojo', 'Facturas de proveedores vencidas', `$ ${usd(p.compras.vencido)} vencido`, 'cxp', 'Pagar'));
+  else if (p.compras && p.compras.porVencer > 0) pend.push(fila(ico('calendario'), 'ambar-suave', 'ambar', 'Pagos a proveedores esta semana', `$ ${usd(p.compras.porVencer)} por vencer`, 'cxp', 'Ver'));
+  if (ve && ve.espera) pend.unshift(fila(ve.espera, 'azul-suave', 'azul', 'Pedidos en espera', 'Clientes que vuelven por su mercancía apartada', 'notas', 'Ver'));
+  if (ve && ve.enCaja && puede('caja')) pend.unshift(fila(ve.enCaja, 'ambar-suave', 'ambar', 'Notas por cobrar en caja', 'Los vendedores las enviaron a la caja: retómalas y cóbralas', 'notas', 'Cobrar'));
+  if (ve && ve.vencido > 0) pend.unshift(fila(ico('alerta'), 'rojo-suave', 'rojo', 'Clientes con deuda vencida', `$ ${usd(ve.vencido)} por cobrar vencido`, 'cxc', 'Cobrar'));
+  marcarBadge('notas', ve ? ve.espera : 0);
+  marcarBadge('pagossn', pe.pagosSN ? pe.pagosSN.viejos : 0);
+  marcarBadge('ajustes', pe.ajustes || 0);
+  marcarBadge('garantias', pe.garantias || 0);
+  marcarBadge('caja', pe.cierres || 0);
+  marcarBadge('bancos', (pe.lotesAtrasados ? pe.lotesAtrasados.n : 0) || (pe.lotes || 0) + (pe.zelleProveedor || 0));
+  marcarBadge('traslados', (pe.solicitudes || 0) + (pe.traslados || 0) + (pe.diferencias || 0));
+  if (p.alertas) marcarBadge('alertas', p.alertas.total);
+
+  $('#inCont').innerHTML = `<div class="kpis">${kpis.join('')}</div>${cobros}
+    <div class="inicio">
+      <div class="panel"><div class="cabecera" style="margin-bottom:8px"><div><h3>${p.dinero ? 'Inventario por almacén' : 'Unidades por almacén'}</h3><small>${p.dinero ? 'Valor a Costo 1 de lo que hay en cada tienda y en tránsito' : 'Unidades en cada tienda y en tránsito'}</small></div></div>
+        <div class="grafico" id="inGraf"></div></div>
+      <div class="panel"><h3>Pendientes</h3><div class="lista-simple">${pend.join('') || `<div><span class="pos-n" style="background:var(--verde-suave);color:var(--verde)">${ico('check')}</span><div><b>Todo al día</b><div class="det">No hay ajustes, traslados ni pagos pendientes.</div></div></div>`}</div></div>
+      ${p.alertas ? `<div class="panel"><div class="cabecera" style="margin-bottom:8px"><div><h3>Últimos cambios de costo</h3><small>Revisa si Precio 1 y Precio 2 siguen bien</small></div><div class="espacio"></div><button class="btn chico" data-ir="alertas">Ver todas</button></div>
+        <div class="lista-simple">${p.alertas.ultimas.map(a => `<div><span class="pos-n" style="background:var(--${a.variacion > 0 ? 'rojo' : 'verde'}-suave);color:var(--${a.variacion > 0 ? 'rojo' : 'verde'})">${ico(a.variacion > 0 ? 'sube' : 'baja')}</span>
+          <div style="flex:1;min-width:0"><b>${esc(a.descripcion)}</b><div class="det">${provTag(a.proveedor)} <span class="mono">${esc(a.codigoProveedor)}</span> · ${esc(a.documento)}</div></div>
+          <div class="num"><b class="var-costo ${a.variacion > 0 ? 'sube' : 'baja'}">${pct(a.variacion)}</b><div class="det">$ ${usd(a.anterior)} → $ ${usd(a.nuevo)}</div></div></div>`).join('') || '<div class="det">No hay cambios de costo pendientes de revisar.</div>'}</div></div>` : ''}
+    </div>`;
+  $$('#inCont [data-ir]').forEach(b => b.onclick = () => { if (b.dataset.ir === 'notas') S.notasTab = b.tagName === 'BUTTON' ? 'espera' : 'ventas';
+    if (b.dataset.ir === 'traslados' && b.textContent.trim() === 'Aprobar') S.trTab = 'solicitudes';
+    if (b.dataset.ir === 'caja') { const t = b.textContent.trim(); S.cajaTab = t === 'Revisar' || t === 'Ver' ? 'cajas' : 'mi'; if (t === 'Revisar') S.fCaja = Object.assign(S.fCaja || {}, { pendientes: true }); }
+    if (b.dataset.ir === 'bancos') S.bcTab = b.textContent.trim() === 'Aplicar' ? 'zelle' : 'lotes';
+    ir(b.dataset.ir); });
+  graficoBarras($('#inGraf'), porAlmacen(p.dinero), p.dinero);
+}
+
+/** Suma de unidades (o valor a Costo 1) por almacén con lo que el navegador ya tiene cargado. */
+function porAlmacen(dinero) {
+  const al = almacenes().filter(a => a === 'TRANSITO' || !S.panelSede || a === S.panelSede);
+  const tot = al.map(() => 0);
+  const ic = S.cat && S.cat.i.C1;
+  Object.keys((S.ex && S.ex.datos) || {}).forEach(id => {
+    const fila = S.ex.datos[id], f = itemDe(id), k = dinero && f && ic !== undefined ? Number(f[ic]) || 0 : 1;
+    al.forEach((a, n) => { const q = fila[S.ex.almacenes.indexOf(a)]; if (q > 0) tot[n] += q * k; });
+  });
+  return al.map((a, n) => ({ et: a === 'TRANSITO' ? 'Tránsito' : a, v: tot[n] }));
+}
+
+/** Barras verticales de una sola serie con eje recesivo y tooltip por barra. */
+function graficoBarras(caja, datos, dinero) {
+  const W = Math.max(320, caja.clientWidth || 600), H = 230, m = { t: 12, r: 8, b: 26, l: 60 };
+  const max = Math.max(1, ...datos.map(d => d.v));
+  const paso = Math.pow(10, Math.floor(Math.log10(max)));
+  const tope = Math.ceil(max / paso) * paso;
+  const ix = (W - m.l - m.r) / datos.length, ancho = Math.max(4, Math.min(72, ix - 16));
+  const y = v => m.t + (H - m.t - m.b) * (1 - v / tope);
+  const marcas = [0, tope / 2, tope];
+  const fmt = n => (dinero ? '$ ' : '') + (n >= 1000 ? (n / 1000).toLocaleString('es-VE', { maximumFractionDigits: 1 }) + 'k' : n.toLocaleString('es-VE', { maximumFractionDigits: 0 }));
+  caja.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${H}px">
+    ${marcas.map(t => `<line class="rej" x1="${m.l}" x2="${W - m.r}" y1="${y(t)}" y2="${y(t)}"/><text class="eje" x="${m.l - 8}" y="${y(t) + 4}" text-anchor="end">${fmt(t)}</text>`).join('')}
+    ${datos.map((d, i) => {
+      const x = m.l + i * ix + (ix - ancho) / 2, h = Math.max(0, H - m.b - y(d.v)), r = Math.min(4, h / 2);
+      const path = h > 0 ? `M${x},${H - m.b} v${-(h - r)} q0,${-r} ${r},${-r} h${ancho - 2 * r} q${r},0 ${r},${r} v${h - r} z` : '';
+      return `<g data-i="${i}"><rect x="${m.l + i * ix}" y="${m.t}" width="${ix}" height="${H - m.t - m.b}" fill="transparent"/>${path ? `<path class="barra-d" d="${path}"/>` : ''}
+        <text class="eje" x="${x + ancho / 2}" y="${H - 8}" text-anchor="middle">${esc(d.et)}</text></g>`;
+    }).join('')}
+  </svg><div class="tooltip oculto"></div>`;
+  const tip = $('.tooltip', caja);
+  $$('g[data-i]', caja).forEach(g => {
+    g.onmouseenter = () => {
+      const d = datos[g.dataset.i], b = $('.barra-d', g);
+      $$('.barra-d', caja).forEach(x => x.classList.toggle('activa', x === b));
+      tip.innerHTML = `${esc(d.et)}<b>${dinero ? '$ ' + usd(d.v) : d.v.toLocaleString('es-VE') + ' und'}</b>`;
+      const r = g.getBoundingClientRect(), c = caja.getBoundingClientRect();
+      tip.style.left = (r.left - c.left + r.width / 2) + 'px';
+      tip.style.top = Math.max(16, (b ? b.getBoundingClientRect().top : r.bottom - 20) - c.top) + 'px';
+      tip.classList.remove('oculto');
+    };
+    g.onmouseleave = () => { tip.classList.add('oculto'); $$('.barra-d', caja).forEach(x => x.classList.remove('activa')); };
+  });
+}
+</script>

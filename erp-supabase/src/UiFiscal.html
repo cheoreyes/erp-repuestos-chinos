@@ -1,0 +1,710 @@
+<script>
+/* ═════════════ Entrega 12 (versión Supabase): módulo Fiscal · libro de inventario art. 177 ═════════════ */
+const TIPO_FISCAL = { INICIAL: 'Existencia inicial', ENTRADA: 'Entrada', SALIDA: 'Salida', RETIRO: 'Retiro', AUTOCONSUMO: 'Autoconsumo' };
+const MESES_F = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+const mesFis = p => p ? MESES_F[Number(p.slice(5, 7)) - 1] + ' ' + p.slice(0, 4) : '';
+const mesFisSig = (p, n) => { const d = new Date(Number(p.slice(0, 4)), Number(p.slice(5, 7)) - 1 + (n === undefined ? 1 : n), 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
+const und = n => usd(n, 0);
+
+async function vFiscal(v, tab) {
+  tab = tab || S.fisTab || (puede('fiscal') ? 'libro' : 'porfac');
+  const generales = ['porfac', 'facturas', 'ret', 'cxc', 'cxp'];
+  if (!puede('fiscal') && !generales.includes(tab)) tab = 'porfac';
+  S.fisTab = tab;
+  if (!puede('fiscal') || generales.includes(tab)) {
+    const tabsF = [['porfac', 'Por facturar'], ['facturas', 'Facturas'], ['ret', 'Retenciones'], ['cxc', 'Por cobrar']].concat(puede('fiscal') || puede('cxp') ? [['cxp', 'Por pagar']] : []).concat(puede('fiscal') ? [['libro', 'Libro del mes'], ['compras', 'Compras por clasificar'], ['movs', 'Movimientos'], ['importar', 'Importar libro']] : []);
+    v.innerHTML = `<div class="cabecera"><div><h2>Fiscal</h2><small>Facturas fiscales de ${esc(S.sede)} · el número y el control los da la máquina fiscal</small></div></div>
+      <div class="tabs">${tabsF.map(t => `<button data-t="${t[0]}" class="${tab === t[0] ? 'activo' : ''}">${t[1]}</button>`).join('')}</div><div id="fsCont"></div>`;
+    $$('.tabs button', v).forEach(b => b.onclick = () => vFiscal(v, b.dataset.t));
+    const fn = { facturas: fsFacturas, ret: fsRetenciones, cxc: fsCxc, cxp: fsCxp }[tab] || fsPorFacturar;
+    return fn($('#fsCont'), v);
+  }
+  v.innerHTML = `<div class="cabecera"><div><h2>Fiscal</h2><small>Libro de inventario según el art. 177 del Reglamento de ISLR · uno por RIF</small></div></div>${vacio('Cargando…', 'libro')}`;
+  let rifs;
+  try { rifs = await call('fiscalInicio'); } catch (e) { return fallo(e); }
+  if (S.vista !== 'fiscal') return;
+  if (!rifs.length) {
+    v.innerHTML = `<div class="cabecera"><div><h2>Fiscal</h2></div></div>${vacio('Ninguna tienda tiene RIF. Escríbelo en Configuración → Tiendas para llevar su libro 177.', 'libro')}`;
+    return;
+  }
+  if (!S.fisRif || !rifs.some(r => r.clave === S.fisRif)) S.fisRif = rifs[0].clave;
+  const r = rifs.find(x => x.clave === S.fisRif);
+  if (!r.inicio && !['importar', 'porfac', 'facturas', 'ret', 'cxc', 'cxp'].includes(tab)) tab = S.fisTab = 'importar';
+  S.fisMes = S.fisMes && S.fisMes >= r.inicio ? S.fisMes : r.actual;
+  const tabs = [['porfac', 'Por facturar'], ['facturas', 'Facturas'], ['ret', 'Retenciones'], ['cxc', 'Por cobrar'], ['cxp', 'Por pagar'], ['libro', 'Libro del mes'], ['compras', `Compras por clasificar${r.pendientes ? ` <span class="badge">${r.pendientes}</span>` : ''}`], ['movs', 'Movimientos'], ['importar', 'Importar libro']];
+  v.innerHTML = `<div class="cabecera"><div><h2>Fiscal</h2><small>Libro de inventario según el art. 177 del Reglamento de ISLR · uno por RIF</small></div><div class="espacio"></div>
+      ${rifs.length > 1 ? `<label style="min-width:260px">RIF<select id="fsRif">${rifs.map(x => `<option value="${esc(x.clave)}" ${x.clave === r.clave ? 'selected' : ''}>${esc(x.rif)} · ${esc(x.razon)}</option>`).join('')}</select></label>` : ''}</div>
+    <div class="panel" style="margin-bottom:12px"><b>${esc(r.razon)}</b> · ${esc(r.rif)}<div class="det">Tiendas: ${r.sedes.map(esc).join(', ')}${r.inicio ? ` · libro desde ${mesFis(r.inicio)}${r.cerrados.length ? ` · último mes cerrado: ${mesFis(r.cerrados[r.cerrados.length - 1])}` : ''}` : ' · todavía sin arranque'}</div></div>
+    <div class="tabs">${tabs.map(t => `<button data-t="${t[0]}" class="${tab === t[0] ? 'activo' : ''}" ${!r.inicio && !['importar', 'porfac', 'facturas', 'ret', 'cxc', 'cxp'].includes(t[0]) ? 'disabled' : ''}>${t[1]}</button>`).join('')}</div>
+    <div id="fsCont"></div>`;
+  $$('.tabs button', v).forEach(b => b.onclick = () => vFiscal(v, b.dataset.t));
+  if ($('#fsRif')) $('#fsRif').onchange = () => { S.fisRif = $('#fsRif').value; S.fisMes = ''; vFiscal(v, tab); };
+  const cont = $('#fsCont');
+  if (tab === 'libro') return fsLibro(cont, r, v);
+  if (tab === 'compras') return fsCompras(cont, r, v);
+  if (tab === 'movs') return fsMovs(cont, r, v);
+  return fsImportar(cont, r, v);
+}
+
+/* ───────────── Libro del mes ───────────── */
+async function fsLibro(cont, r, v) {
+  const f = S.fFis = S.fFis || { q: '', todos: false };
+  cont.innerHTML = `<div class="panel"><div class="fila-form">
+      <label>Mes<input type="month" id="flMes" value="${esc(S.fisMes)}" min="${esc(r.inicio)}"></label>
+      <label style="flex:2">Buscar<input id="flQ" value="${esc(f.q)}" placeholder="Código o descripción"></label>
+      <label style="flex-direction:row;align-items:center;gap:6px;align-self:end"><input type="checkbox" id="flTodos" ${f.todos ? 'checked' : ''}> Ver también los códigos sin movimiento</label>
+      <button class="btn" id="flXl">${ico('libro')} Excel del libro</button><span id="flCierre"></span></div></div><div id="flCuerpo">${vacio('Cargando…', 'libro')}</div>`;
+  $('#flMes').onchange = () => { if ($('#flMes').value) { S.fisMes = $('#flMes').value; fsLibro(cont, r, v); } };
+  let l;
+  try { l = await call('fiscalLibro', r.clave, S.fisMes, f.todos); } catch (e) { return fallo(e); }
+  if (S.vista !== 'fiscal') return;
+  const t = l.totales, c = l.control;
+  const pintar = () => {
+    const q = (f.q || '').toLowerCase().split('*').map(s => s.trim()).filter(Boolean);
+    const filas = l.filas.filter(x => !q.length || q.every(p => (x.codigo + ' ' + x.descripcion).toLowerCase().includes(p)));
+    const vis = filas.slice(0, 600);
+    $('#flTabla').innerHTML = !filas.length ? vacio('No hay códigos con ese filtro.', 'libro') : `
+      <div class="panel tabla-cont"><table><thead><tr><th>Código</th><th>Descripción</th><th class="num">Inicial</th><th class="num">Entradas</th><th class="num">Salidas</th><th class="num">Retiros</th><th class="num">Autocons.</th><th class="num">Final</th>
+        <th class="num">Costo inicial Bs</th><th class="num">Costo prom. Bs</th><th class="num">Inicial Bs</th><th class="num">Entradas Bs</th><th class="num">Salidas Bs</th><th class="num">Final Bs</th></tr></thead><tbody>
+      ${vis.map(x => `<tr class="clic" data-cod="${esc(x.codigo)}"><td class="mono">${esc(x.codigo)}</td><td>${esc(x.descripcion)}</td><td class="num">${und(x.iniU)}</td><td class="num">${x.entU ? und(x.entU) : '—'}</td>
+        <td class="num">${x.salU ? und(x.salU) : '—'}</td><td class="num">${x.retU ? und(x.retU) : '—'}</td><td class="num">${x.autU ? und(x.autU) : '—'}</td><td class="num"><b>${und(x.finU)}</b></td>
+        <td class="num">${usd(x.costoIni)}</td><td class="num">${usd(x.costo)}</td><td class="num">${usd(x.iniBs)}</td><td class="num">${x.entBs ? usd(x.entBs) : '—'}</td><td class="num">${x.salBs + x.retBs + x.autBs ? usd(x.salBs + x.retBs + x.autBs) : '—'}</td><td class="num"><b>${usd(x.finBs)}</b></td></tr>`).join('')}
+      </tbody></table></div>${filas.length > vis.length ? `<p class="det">Se muestran ${vis.length} de ${filas.length} códigos: usa la búsqueda.</p>` : ''}`;
+    $$('#flTabla [data-cod]').forEach(tr => tr.onclick = () => { S.fFisMov = { codigo: tr.dataset.cod }; vFiscal(v, 'movs'); });
+  };
+  const hoyMes = hoyISO().slice(0, 7);
+  $('#flCierre').innerHTML = l.cerrado ? `<b class="verde">${ico('check')} Mes cerrado</b>${esAdmin() ? ` <button class="btn" id="flAbrir">Reabrir</button>` : ''}`
+    : S.fisMes < hoyMes ? `<button class="btn primario" id="flCerrar">${ico('check')} Cerrar ${esc(mesFis(S.fisMes))}</button>` : '';
+  $('#flCuerpo').innerHTML = `
+    <div class="kpis" style="margin-bottom:12px">
+      <div class="kpi mini"><div class="t">Existencia inicial</div><b>Bs ${usd(t.iniBs)}</b><div class="var">${und(t.iniU)} unidades</div></div>
+      <div class="kpi mini verde"><div class="t">Entradas ${ico('sube')}</div><b>Bs ${usd(t.entBs)}</b><div class="var">${und(t.entU)} unidades</div></div>
+      <div class="kpi mini ambar"><div class="t">Salidas, retiros y autoconsumo</div><b>Bs ${usd(t.salBs + t.retBs + t.autBs)}</b><div class="var">${und(t.salU + t.retU + t.autU)} unidades</div></div>
+      <div class="kpi mini azul"><div class="t">Existencia final</div><b>Bs ${usd(t.finBs)}</b><div class="var">${und(t.finU)} unidades</div></div></div>
+    <div class="nota ${c.pendientes ? 'alerta' : ''}" style="margin-bottom:12px">${ico(c.pendientes ? 'alerta' : 'check')} <b>Control de compras de ${esc(l.nombre.toLowerCase())}:</b>
+      ${c.facturas} facturas de proveedores (base $ ${usd(c.baseUsd)}) · ${c.registradas} en el libro (base Bs ${usd(c.baseBs)})${c.excluidas ? ` · ${c.excluidas} excluidas` : ''}
+      ${c.pendientes ? ` · <a href="#" id="flPend"><b>${c.pendientes} por clasificar</b></a>` : ''}. Compara la base en Bs con tu libro de compras del mes.</div>
+    <div id="flTabla"></div>`;
+  pintar();
+  $('#flQ').oninput = () => { f.q = $('#flQ').value; pintar(); };
+  $('#flTodos').onchange = () => { f.todos = $('#flTodos').checked; fsLibro(cont, r, v); };
+  if ($('#flPend')) $('#flPend').onclick = e => { e.preventDefault(); vFiscal(v, 'compras'); };
+  if ($('#flCerrar')) $('#flCerrar').onclick = async () => {
+    if (!confirm(`¿Cerrar ${mesFis(S.fisMes)} en el libro de ${r.rif}? Después ya no se registran movimientos de ese mes.`)) return;
+    try { await call('fiscalCerrarPeriodo', r.clave, S.fisMes); aviso(`${mesFis(S.fisMes)} cerrado.`); S.fisMes = mesFisSig(S.fisMes); vFiscal(v, 'libro'); } catch (e) { fallo(e); }
+  };
+  if ($('#flAbrir')) $('#flAbrir').onclick = async () => {
+    const m = await pedirTexto(`Reabrir ${mesFis(S.fisMes)}`, 'Motivo', { minimo: 5, boton: 'Reabrir' });
+    if (m === null) return;
+    try { await call('fiscalReabrirPeriodo', r.clave, S.fisMes, m); aviso('Mes reabierto.'); vFiscal(v, 'libro'); } catch (e) { fallo(e); }
+  };
+  $('#flXl').onclick = async () => {
+    let todo;
+    try { todo = f.todos ? l : await call('fiscalLibro', r.clave, S.fisMes, true); } catch (e) { return fallo(e); }
+    descargarLibro177(todo);
+  };
+}
+
+/** Excel con el mismo formato del libro del contador (columnas A a R). */
+function descargarLibro177(l) {
+  const t = l.totales, b = v => ({ v, b: true }), m = v => ({ v, m: true }), bm = v => ({ v, b: true, m: true });
+  const filas = [[b(l.razon)], [b(l.rif)], [l.direccion || ''], [b('LIBRO DE INVENTARIO')],
+    [b('Según el art.177 del Reglamento de ISLR'), '', b(t.iniU), b(t.entU), b(t.salU), b(t.retU), b(t.autU), b(t.finU), '', '', bm(t.iniBs), bm(t.entBs), bm(t.salBs), bm(t.retBs), bm(t.autBs), bm(t.finBs)],
+    [b('MES'), b(l.nombre)], [], ['', '', b('UNIDADES'), '', '', '', '', '', b('BOLIVARES')],
+    ['CODIGO', 'DESCRIPCION', 'EXISTENCIA INICIAL', 'ENTRADAS', 'SALIDAS', 'RETIROS', 'AUTO CONSUMO', 'EXISTENCIA FINAL', 'COSTO DE UNIDAD', 'COSTO DE ENTRADA',
+      'EXISTENCIA INICIAL', 'ENTRADAS', 'SALIDAS', 'RETIROS', 'AUTO CONSUMO', 'EXISTENCIA FINAL', 'COSTO PROMEDIO UNITARIO', 'METODO / CONTROL'].map(b)];
+  l.filas.forEach(x => {
+    const mov = x.iniU || x.entU || x.salU || x.retU || x.autU || x.finU;
+    filas.push([x.codigo, x.descripcion, x.iniU, x.entU, x.salU, x.retU, x.autU, x.finU, m(x.costoIni), x.entU ? m(x.costoEnt) : '',
+      m(x.iniBs), m(x.entBs), m(x.salBs), m(x.retBs), m(x.autBs), m(x.finBs), m(x.costo), mov ? 'Costo Promedio' : 'Sin Movimiento']);
+  });
+  filas.push([b('TOTAL GENERAL'), '', b(t.iniU), b(t.entU), b(t.salU), b(t.retU), b(t.autU), b(t.finU), '', '', bm(t.iniBs), bm(t.entBs), bm(t.salBs), bm(t.retBs), bm(t.autBs), bm(t.finBs)]);
+  descargarXlsx(`Libro 177 ${l.rif} ${l.nombre}`, filas, [12, 42, 10, 10, 10, 10, 10, 10, 14, 14, 16, 16, 16, 12, 12, 16, 14, 16]);
+}
+
+/* ───────────── Compras por clasificar ───────────── */
+async function fsCompras(cont, r, v) {
+  cont.innerHTML = vacio('Cargando…', 'bolsa');
+  let l;
+  try { l = await call('fiscalCompras', r.clave); } catch (e) { return fallo(e); }
+  if (S.vista !== 'fiscal') return;
+  const fila = (c, acc) => `<tr class="clic" data-fc="${c.id}"><td>${esc(c.fechaFactura)}</td><td class="mono">${esc(c.numero)}</td><td>${esc(c.sede)}</td><td>${esc(c.proveedor)}</td><td class="mono">${esc(c.factura)}</td>
+    <td class="num">$ ${usd(c.baseUsd)}</td>${acc}</tr>`;
+  cont.innerHTML = `
+    ${l.alertas.length ? `<div class="nota peligro" style="margin-bottom:12px">${ico('alerta')} <b>${l.alertas.length} compras anuladas siguen en el libro:</b> ${l.alertas.map(c => esc(c.numero)).join(', ')}. Ábrelas y anula su entrada.</div>` : ''}
+    <div class="panel"><h3 style="margin:0 0 4px">Por clasificar</h3><p class="det" style="margin:0 0 10px">Compras con factura de ${r.sedes.map(esc).join(', ')} desde ${mesFis(l.inicio)}. Ábrelas para asignar el código 177 de cada artículo (se recuerda para la próxima) y escribir la base en Bs de la factura.</p>
+      ${!l.pendientes.length ? `<div class="det">${ico('check')} No hay compras por clasificar.</div>` : `<div class="tabla-cont"><table><thead><tr><th>Fecha factura</th><th>Compra</th><th>Tienda</th><th>Proveedor</th><th>Factura</th><th class="num">Base</th><th></th></tr></thead><tbody>
+        ${l.pendientes.map(c => fila(c, `<td>${c.estado === 'ANULADA' ? '<span class="det">entrada anulada</span>' : ''}</td>`)).join('')}</tbody></table></div>`}</div>
+    <div class="panel" style="margin-top:12px"><h3 style="margin:0 0 10px">Ya clasificadas</h3>
+      ${!l.registradas.length ? '<div class="det">Todavía ninguna.</div>' : `<div class="tabla-cont"><table><thead><tr><th>Fecha factura</th><th>Compra</th><th>Tienda</th><th>Proveedor</th><th>Factura</th><th class="num">Base</th><th>En el libro</th></tr></thead><tbody>
+        ${l.registradas.map(c => fila(c, `<td>${c.estado === 'REGISTRADA' ? `Bs ${usd(c.baseBs)}${c.estadoCompra === 'ANULADA' ? ' <b class="rojo">· compra anulada</b>' : ''}` : `<span class="det">Excluida: ${esc(c.motivo)}</span>`}<div class="det">${esc(c.usuario)}</div></td>`)).join('')}</tbody></table></div>`}</div>`;
+  $$('[data-fc]', cont).forEach(tr => tr.onclick = () => dialogoCompraFiscal(Number(tr.dataset.fc), r, () => vFiscal(v, 'compras')));
+}
+
+/** Lista de códigos 177 que sugiere mientras se escribe (datalist compartido). */
+function sugerirCodigos177(inp, rif) {
+  let t = 0;
+  inp.addEventListener('input', () => {
+    clearTimeout(t);
+    const q = inp.value.trim();
+    if (q.length < 2) return;
+    t = setTimeout(async () => {
+      try {
+        const l = await call('fiscalCodigos', rif, q);
+        $('#dl177').innerHTML = l.map(c => `<option value="${esc(c.codigo)}">${esc(c.descripcion)}</option>`).join('');
+      } catch (e) { /* se ignora */ }
+    }, 250);
+  });
+}
+
+async function dialogoCompraFiscal(id, r, alTerminar) {
+  let c;
+  try { c = await call('fiscalCompra', id); } catch (e) { return fallo(e); }
+  const reg = c.estado === 'REGISTRADA';
+  abrirModal(`<h2>${reg ? 'Entrada en el libro' : 'Registrar en el libro 177'} · ${esc(c.numero)}</h2>
+    <p class="sub">${esc(c.proveedor)} · factura <b>${esc(c.factura)}</b> del ${esc(c.fechaFactura)} · ${esc(c.sede)} · libro de ${esc(mesFis(c.periodo))}${c.estadoCompra === 'ANULADA' ? ' · <b class="rojo">compra anulada</b>' : ''}</p>
+    <div class="fila-form" style="margin-top:10px">
+      <label>Base imponible en Bs de la factura<input type="number" step="0.01" id="cfBase" value="${reg ? c.baseBs : c.baseBsPropuesta}" ${reg ? 'disabled' : ''}></label>
+      ${reg ? '' : `<label>IVA en Bs (para la cuenta por pagar)<input type="number" step="0.01" id="cfIva" value="${Math.round((c.baseBsPropuesta || 0) * (S.ini.ivaVentaPct || 16)) / 100}"></label>`}
+      <div class="det" style="align-self:end">Base en la compra: $ ${usd(c.baseUsd)}${!reg ? ` · propuesta a BCV ${usd(c.tasa)} del ${esc(c.fechaFactura)}. Corrígela con el monto exacto de la factura.` : ''}</div></div>
+    <datalist id="dl177"></datalist>
+    <div class="tabla-cont" style="margin-top:10px;max-height:50vh"><table><thead><tr><th>Artículo</th><th class="num">Cant.</th><th class="num">Neto $</th><th class="num">Bs</th><th style="min-width:200px">Código 177</th></tr></thead><tbody>
+      ${c.lineas.map(l => `<tr><td>${esc(l.descripcion || '—')}<div class="det mono">${esc(l.codigoInterno)} · ${esc(l.codigoProveedor)}</div></td><td class="num">${und(l.cantidad)}</td><td class="num">${usd(l.netoUsd)}</td>
+        <td class="num" data-bs="${l.n}"></td><td><input class="mono" data-cod="${l.n}" list="dl177" value="${esc(l.codigo)}" placeholder="Escribe código o descripción" ${reg ? 'disabled' : ''} style="width:100%">
+        <div class="det" data-cdesc="${l.n}">${l.codigo ? esc(l.codigoDesc) + (l.recordado ? ' · recordado' : ' · sugerido') : ''}</div></td></tr>`).join('')}
+    </tbody></table></div>
+    ${reg ? '' : `<div class="fila-form oculto" id="cfNuevoF" style="margin-top:10px"><label>Prefijo<select id="cfNcPref">${['CTAG', 'CTAP', 'CAMG', 'CAMP', 'CS', 'CP', 'VAR'].map(p => `<option>${p}</option>`).join('')}</select></label>
+      <label style="flex:2">Descripción del código nuevo<input id="cfNcDesc" placeholder="Ej. BOMBA DE AGUA"></label><button class="btn" id="cfNcOk" style="align-self:end">Crear código</button></div>`}
+    <div style="display:flex;gap:8px;justify-content:space-between;margin-top:12px;flex-wrap:wrap">
+      <div style="display:flex;gap:8px">${reg ? `<button class="btn rojo" id="cfAnular">Sacar del libro</button>` : `<button class="btn" id="cfNuevo">${ico('mas')} Nuevo código 177</button><button class="btn" id="cfExcluir">No va al libro</button>`}</div>
+      <div style="display:flex;gap:8px"><button class="btn" id="cfNo">Cerrar</button>${reg ? '' : `<button class="btn primario" id="cfOk">${ico('check')} Registrar entrada</button>`}</div></div>`, 980);
+  const totalUsd = c.lineas.reduce((s, l) => s + l.netoUsd, 0);
+  const repartir = () => {
+    const base = Number($('#cfBase').value) || 0;
+    c.lineas.forEach(l => { const td = $(`[data-bs="${l.n}"]`); if (td) td.textContent = usd(totalUsd ? base * l.netoUsd / totalUsd : 0); });
+  };
+  repartir();
+  $('#cfBase').oninput = repartir;
+  $$('[data-cod]').forEach(inp => {
+    sugerirCodigos177(inp, r.clave);
+    inp.addEventListener('change', () => { const o = [...$('#dl177').options].find(x => x.value === inp.value.trim().toUpperCase()); $(`[data-cdesc="${inp.dataset.cod}"]`).textContent = o ? o.textContent : ''; });
+  });
+  $('#cfNo').onclick = cerrarModal;
+  if ($('#cfNuevo')) $('#cfNuevo').onclick = () => $('#cfNuevoF').classList.toggle('oculto');
+  if ($('#cfNcOk')) $('#cfNcOk').onclick = async () => {
+    try {
+      const n = await call('fiscalCrearCodigo', r.clave, $('#cfNcPref').value, $('#cfNcDesc').value);
+      $('#cfNuevoF').classList.add('oculto'); $('#cfNcDesc').value = '';
+      aviso(`Código ${n.codigo} creado: escríbelo en la línea que corresponda.`);
+    } catch (e) { fallo(e); }
+  };
+  if ($('#cfOk')) $('#cfOk').onclick = async () => {
+    const lineas = c.lineas.map(l => ({ n: l.n, codigo: $(`[data-cod="${l.n}"]`).value.trim().toUpperCase() }));
+    if (lineas.some(l => !l.codigo)) return aviso('Falta el código 177 de alguna línea.', 'error');
+    try { await call('fiscalRegistrarEntrada', { compraId: c.id, baseBs: Number($('#cfBase').value), ivaBs: $('#cfIva') && $('#cfIva').value !== '' ? Number($('#cfIva').value) : '', lineas }); cerrarModal(); aviso('Entrada registrada en el libro.'); alTerminar(); } catch (e) { fallo(e); }
+  };
+  if ($('#cfExcluir')) $('#cfExcluir').onclick = async () => {
+    const m = await pedirTexto('No va al libro 177', 'Motivo (por ejemplo: no es mercancía para la venta)', { minimo: 5, boton: 'Excluir' });
+    if (m === null) return;
+    try { await call('fiscalExcluirCompra', c.id, m); aviso('Compra excluida del libro.'); alTerminar(); } catch (e) { fallo(e); }
+  };
+  if ($('#cfAnular')) $('#cfAnular').onclick = async () => {
+    const m = await pedirTexto('Sacar la compra del libro', 'Motivo', { minimo: 5, boton: 'Sacar del libro', clase: 'rojo' });
+    if (m === null) return;
+    try { await call('fiscalAnularEntrada', c.id, m); aviso('La entrada salió del libro; la compra queda por clasificar.'); alTerminar(); } catch (e) { fallo(e); }
+  };
+}
+
+/* ───────────── Movimientos ───────────── */
+async function fsMovs(cont, r, v) {
+  const f = S.fFisMov = S.fFisMov || { codigo: '' };
+  cont.innerHTML = `<div class="panel"><div class="fila-form">
+      <label>Mes<input type="month" id="fmMes" value="${esc(S.fisMes)}" min="${esc(r.inicio)}"></label>
+      <label>Código<input id="fmCod" class="mono" value="${esc(f.codigo)}" placeholder="Todos"></label>
+      <button class="btn" id="fmOk">${ico('buscar')} Ver</button><div class="espacio"></div>
+      <button class="btn primario" id="fmNuevo">${ico('mas')} Movimiento manual</button></div></div><div id="fmLista">${vacio('Cargando…', 'libro')}</div>`;
+  $('#fmOk').onclick = () => { S.fisMes = $('#fmMes').value || S.fisMes; f.codigo = $('#fmCod').value.trim().toUpperCase(); fsMovs(cont, r, v); };
+  $('#fmCod').onkeydown = e => { if (e.key === 'Enter') $('#fmOk').click(); };
+  $('#fmNuevo').onclick = () => dialogoMovFiscal(r, () => fsMovs(cont, r, v));
+  let l;
+  try { l = await call('fiscalMovimientos', r.clave, S.fisMes, f.codigo); } catch (e) { return fallo(e); }
+  if (S.vista !== 'fiscal') return;
+  $('#fmLista').innerHTML = !l.length ? vacio(`Sin movimientos en ${mesFis(S.fisMes)}${f.codigo ? ' para ' + esc(f.codigo) : ''}.`, 'libro') : `
+    <div class="panel tabla-cont"><table><thead><tr><th>Fecha</th><th>Tipo</th><th>Código</th><th>Descripción</th><th class="num">Cant.</th><th class="num">Costo Bs</th><th>Documento · motivo</th><th>Usuario</th><th></th></tr></thead><tbody>
+    ${l.map(m => `<tr style="${m.estado === 'ANULADO' ? 'opacity:.55' : ''}"><td>${esc(m.fecha)}</td><td>${esc(m.tipoTxt)}${m.estado === 'ANULADO' ? '<div class="det rojo">anulado</div>' : ''}</td><td class="mono">${esc(m.codigo)}</td><td>${esc(m.descripcion)}</td>
+      <td class="num">${und(m.cantidad)}</td><td class="num">${m.tipo === 'ENTRADA' ? usd(m.costoBs) : '<span class="det">a costo promedio</span>'}</td>
+      <td>${esc(m.documento)}<div class="det">${esc(m.motivo)}${m.estado === 'ANULADO' ? ' · anulado por ' + esc(m.anuladoPor) + ': ' + esc(m.motivoAnulacion) : ''}</div></td><td>${esc(m.usuario)}</td>
+      <td>${m.estado !== 'ANULADO' && !m.compraId && m.tipo !== 'SALIDA' ? `<button class="btn chico" data-anm="${m.id}">Anular</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+  $$('[data-anm]').forEach(b => b.onclick = async () => {
+    const m = await pedirTexto('Anular movimiento', 'Motivo', { minimo: 5, boton: 'Anular', clase: 'rojo' });
+    if (m === null) return;
+    try { await call('fiscalAnularMovimiento', Number(b.dataset.anm), m); aviso('Movimiento anulado.'); fsMovs(cont, r, v); } catch (e) { fallo(e); }
+  });
+}
+
+function dialogoMovFiscal(r, alTerminar) {
+  abrirModal(`<h2>Movimiento manual del libro 177</h2><p class="sub">${esc(r.rif)} · las salidas por ventas llegan con las facturas fiscales.</p>
+    <div class="fila-form" style="margin-top:10px">
+      <label>Tipo<select id="mfTipo"><option value="RETIRO">Retiro</option><option value="AUTOCONSUMO">Autoconsumo</option><option value="ENTRADA">Entrada (corrección)</option></select></label>
+      <label>Fecha<input type="date" id="mfFecha" value="${hoyISO()}"></label></div>
+    <datalist id="dl177"></datalist>
+    <div class="fila-form"><label style="flex:2">Código 177<input id="mfCod" class="mono" list="dl177" placeholder="Escribe código o descripción"></label>
+      <label>Cantidad<input type="number" id="mfCant" min="1" step="1"></label><label id="mfBsL" class="oculto">Costo total Bs<input type="number" step="0.01" id="mfBs"></label></div>
+    <label>Documento (opcional)<input id="mfDoc"></label><label>Motivo<textarea id="mfMot" rows="2"></textarea></label>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn" id="mfNo">Cancelar</button><button class="btn primario" id="mfOk">Registrar</button></div>`, 620);
+  sugerirCodigos177($('#mfCod'), r.clave);
+  $('#mfTipo').onchange = () => $('#mfBsL').classList.toggle('oculto', $('#mfTipo').value !== 'ENTRADA');
+  $('#mfNo').onclick = cerrarModal;
+  $('#mfOk').onclick = async () => {
+    try {
+      await call('fiscalMovimientoManual', { rif: r.clave, tipo: $('#mfTipo').value, fecha: $('#mfFecha').value, codigo: $('#mfCod').value.trim(), cantidad: Number($('#mfCant').value),
+        costoBs: Number($('#mfBs').value), documento: $('#mfDoc').value, motivo: $('#mfMot').value });
+      cerrarModal(); aviso('Movimiento registrado.'); alTerminar();
+    } catch (e) { fallo(e); }
+  };
+}
+
+/* ───────────── Importar el libro (arranque) ───────────── */
+function fsImportar(cont, r, v) {
+  cont.innerHTML = `<div class="panel">
+    <h3 style="margin:0 0 6px">Importar el libro 177 de un mes cerrado</h3>
+    <p class="det" style="margin:0 0 10px">Sube el Excel del libro con el formato del contador (código, descripción, unidades y bolívares). Su <b>existencia final</b> y su costo en Bs quedan como
+      <b>existencia inicial del mes siguiente</b>, que es el arranque del libro en el sistema. ${r.inicio ? `Hoy el libro arranca en <b>${mesFis(r.inicio)}</b>; importar otra vez reemplaza esa existencia inicial (solo mientras no haya movimientos ni el mes esté cerrado).` : 'Para arrancar en enero 2027, importa el libro de diciembre 2026 ya cerrado.'}</p>
+    <div class="fila-form"><label style="flex:2">Archivo Excel (.xlsx)<input type="file" id="fiArch" accept=".xlsx"></label><label id="fiHojaL" class="oculto">Hoja<select id="fiHoja"></select></label></div>
+    <div id="fiVista"></div></div>`;
+  let buf = null, datos = null;
+  const leer = async () => {
+    $('#fiVista').innerHTML = vacio('Leyendo…', 'libro');
+    let txt;
+    try { txt = await xlsxATexto(buf, $('#fiHoja').value || 'ULTIMA'); } catch (e) { $('#fiVista').innerHTML = ''; return fallo(e); }
+    datos = leerLibro177(txt);
+    if (!datos.filas.length) { $('#fiVista').innerHTML = `<div class="nota peligro">${ico('alerta')} No encontré la fila de títulos (CODIGO, DESCRIPCION…) en esa hoja.</div>`; return; }
+    const rifOk = !datos.rif || datos.rif.replace(/[^A-Z0-9]/gi, '').toUpperCase() === r.clave;
+    const conEx = datos.filas.filter(x => x.unidades);
+    $('#fiVista').innerHTML = `
+      ${!rifOk ? `<div class="nota peligro" style="margin:10px 0">${ico('alerta')} El archivo es del RIF <b>${esc(datos.rif)}</b> y estás en el libro de <b>${esc(r.rif)}</b>. Cambia el RIF arriba o revisa el archivo.</div>` : ''}
+      <div class="kpis" style="margin:10px 0"><div class="kpi mini"><div class="t">Códigos</div><b>${und(datos.filas.length)}</b><div class="var">${und(conEx.length)} con existencia</div></div>
+        <div class="kpi mini"><div class="t">Existencia final</div><b>${und(conEx.reduce((s, x) => s + x.unidades, 0))} und</b><div class="var">Bs ${usd(datos.filas.reduce((s, x) => s + x.bs, 0))}</div></div>
+        ${datos.total ? `<div class="kpi mini ${Math.abs(datos.total.bs - datos.filas.reduce((s, x) => s + x.bs, 0)) > 1 ? 'ambar' : 'verde'}"><div class="t">TOTAL GENERAL del archivo</div><b>${und(datos.total.unidades)} und</b><div class="var">Bs ${usd(datos.total.bs)}</div></div>` : ''}</div>
+      <div class="fila-form"><label>Mes del libro<input type="month" id="fiMes" value="${esc(datos.mes)}"></label>
+        <div class="det" style="align-self:end" id="fiArr"></div><div class="espacio"></div>
+        <button class="btn primario" id="fiOk" ${rifOk ? '' : 'disabled'}>${ico('check')} Importar</button></div>`;
+    const arr = () => { const m = $('#fiMes').value; $('#fiArr').innerHTML = m ? `Arranque del libro: <b>${mesFis(mesFisSig(m))}</b>` : 'Indica el mes del libro'; };
+    arr(); $('#fiMes').onchange = arr;
+    $('#fiOk').onclick = async () => {
+      const mes = $('#fiMes').value;
+      if (!mes) return aviso('Indica el mes del libro.', 'error');
+      if (!confirm(`Importar ${datos.filas.length} códigos como existencia inicial de ${mesFis(mesFisSig(mes))} en el libro de ${r.rif}?`)) return;
+      try {
+        const x = await call('fiscalImportar', { rif: r.clave, mes, archivo: $('#fiArch').files[0].name, filas: datos.filas });
+        aviso(`Libro importado: arranca en ${x.nombre} con ${und(x.conExistencia)} códigos con existencia (Bs ${usd(x.bs)}).`);
+        S.fisMes = x.arranque; vFiscal(v, 'libro');
+      } catch (e) { fallo(e); }
+    };
+  };
+  $('#fiArch').onchange = async () => {
+    const a = $('#fiArch').files[0];
+    if (!a) return;
+    buf = await a.arrayBuffer();
+    let hojas = [];
+    try { hojas = await xlsxATexto(buf, '?'); } catch (e) { return fallo(e); }
+    $('#fiHoja').innerHTML = (hojas || []).map((h, i) => `<option ${i === hojas.length - 1 ? 'selected' : ''}>${esc(h)}</option>`).join('');
+    $('#fiHojaL').classList.toggle('oculto', !hojas || hojas.length < 2);
+    $('#fiHoja').onchange = leer;
+    leer();
+  };
+}
+
+/** Lee el texto de la hoja del libro: RIF, mes, y por código su existencia final en unidades y en Bs. */
+function leerLibro177(txt) {
+  const filas = txt.split('\n').map(l => l.split('\t'));
+  const r = { rif: '', mes: '', filas: [], total: null };
+  const num = s => { s = String(s || '').trim(); if (!s) return 0; if (/,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.'); return Number(s.replace(/[^\d.\-]/g, '')) || 0; };
+  filas.slice(0, 8).forEach(f => { const m = /^[JVGEP]-?\d{6,9}-?\d$/i.exec((f[0] || '').trim()); if (m && !r.rif) r.rif = f[0].trim().toUpperCase(); });
+  const filaMes = filas.find(f => (f[0] || '').trim().toUpperCase() === 'MES');
+  if (filaMes) {
+    const x = (filaMes[1] || '').trim();
+    if (/^\d{5}(\.\d+)?$/.test(x)) { const d = new Date(Date.UTC(1899, 11, 30) + Number(x) * 864e5); r.mes = d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0'); }
+    else { const m = MESES_F.findIndex(n => x.toUpperCase().includes(n.toUpperCase())); const y = /\d{4}/.exec(x); if (m >= 0 && y) r.mes = y[0] + '-' + String(m + 1).padStart(2, '0'); }
+  }
+  const h = filas.findIndex(f => (f[0] || '').trim().toUpperCase() === 'CODIGO');
+  if (h < 0) return r;
+  const tit = filas[h].map(x => (x || '').trim().toUpperCase());
+  const finales = tit.map((t, i) => t === 'EXISTENCIA FINAL' ? i : -1).filter(i => i >= 0);
+  const cu = finales[0] === undefined ? 7 : finales[0], cb = finales[1] === undefined ? 15 : finales[1];
+  filas.slice(h + 1).forEach(f => {
+    const cod = (f[0] || '').trim().toUpperCase();
+    if (!cod) return;
+    if (cod === 'TOTAL GENERAL') { r.total = { unidades: num(f[cu]), bs: num(f[cb]) }; return; }
+    r.filas.push({ codigo: cod, descripcion: (f[1] || '').trim(), unidades: num(f[cu]), bs: Math.round(num(f[cb]) * 100) / 100 });
+  });
+  return r;
+}
+</script>
+<script>
+/* ═════════════ Entrega 13: factura fiscal (desde la nota, desde la bandeja o a crédito sin nota) ═════════════ */
+async function dialogoFacturaFiscal(ctx, alTerminar) {
+  let d;
+  try { d = await conCarga(call('prepararFactura', ctx)); } catch (e) { return fallo(e); }
+  const st = S.facEstado && S.facEstado.ctxKey === JSON.stringify(ctx) ? S.facEstado : null;
+  S.facEstado = null;
+  let cliente = (st && st.cliente) || d.cliente;
+  let renglones = (st && st.renglones) || d.renglones.map(r => ({ ...r }));
+  const credito = d.origen === 'CREDITO';
+  const i = d.ivaPct / 100;
+  // Retención de IVA: la del cobro ya viene en el total; si no hubo, se puede indicar aquí cuando el cliente es contribuyente especial.
+  const esp = () => !!cliente && cliente.contribuyente === 'ESPECIAL';
+  const retEst = { estado: 'PENDIENTE', comprobante: '', fecha: hoyISO() };
+  let retPct = st && st.retPct !== undefined ? st.retPct : (d.retCobroBs ? d.retPct : (d.especial ? d.retPctDefecto : 0));
+  let totalCred = (st && st.total) || d.totalBs;
+  const sinRet = d.pagos.length ? d.pagadoBs : d.totalBs;
+  const calcTotal = () => d.retCobroBs ? d.totalBs : credito ? totalCred : (d.pagos.length && esp() && retPct ? Math.round(d.pagadoBs / (1 - retPct / 100 * i / (1 + i)) * 100) / 100 : sinRet);
+  const calcRet = () => d.retCobroBs ? d.retCobroBs : (esp() && retPct ? Math.round(total * i / (1 + i) * retPct / 100 * 100) / 100 : 0);
+  let total = calcTotal(), base = d.base, iva = d.iva;
+  const titulo = d.origen === 'NOTA' ? `Facturar ${esc(d.notas[0].numero)}` : d.origen === 'PAGOS' ? `Factura de ${d.pagos.length} pago${d.pagos.length > 1 ? 's' : ''}` : 'Factura a crédito sin nota';
+  const recalc = () => { base = Math.round(total / (1 + d.ivaPct / 100) * 100) / 100; iva = Math.round((total - base) * 100) / 100; };
+  recalc();
+  abrirModal(`<h2>${titulo}</h2>
+    <p class="sub">Imprime la factura en la máquina fiscal con estos renglones y anota su número y control. ${d.notas.length ? `Notas: <b>${d.notas.map(n => esc(n.numero)).join(', ')}</b> (no cambian de cliente ni de productos).` : `Tienda ${esc(d.sede)}.`}</p>
+    ${d.pagos.length ? `<div class="tabla-cont" style="margin-top:8px"><table><thead><tr><th>Pago</th><th>Nota</th><th>Banco / terminal</th><th>Referencia</th><th class="num">Bs</th></tr></thead><tbody>
+      ${d.pagos.map(p => `<tr><td>${esc(p.metodo)}<div class="det">${esc(p.fecha)}</div></td><td class="mono">${esc(p.nota)}</td><td>${esc(p.banco)}</td><td class="mono">${esc(p.referencia)}</td><td class="num">${usd(p.montoBs)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    <div class="resumen-pago" style="margin:12px 0">
+      <div>Base imponible<b id="ffBase"></b></div><div>IVA ${usd(d.ivaPct, 0)} %<b id="ffIva"></b></div>
+      <div>Total factura${credito ? `<input type="number" step="0.01" id="ffTotal" value="${total || ''}" placeholder="Total Bs con IVA" style="margin-top:4px">` : `<b id="ffTotB"></b>`}<span class="det" id="ffTotUsd"></span></div></div>
+    <div id="ffRet"></div>
+    <div id="ffCli"></div>
+    <div class="fila-form" style="margin-top:8px">
+      <label>Condición<select id="ffCond"><option value="CONTADO" ${credito ? '' : 'selected'}>Contado</option><option value="CREDITO" ${credito ? 'selected' : ''}>Crédito</option></select></label>
+      <label id="ffDiasL" class="${credito ? '' : 'oculto'}">Días de crédito<input type="number" id="ffDias" min="0" value="${d.diasCredito}"></label>
+      <label style="flex:2">Observación<input id="ffObs" placeholder="Opcional (ej. para tramitar retención)"></label></div>
+    ${d.libroActivo ? `<h3 style="margin:14px 0 6px">Renglones del libro 177</h3>
+      ${d.aviso ? `<div class="nota alerta">${ico('alerta')} ${esc(d.aviso)}</div>` : ''}
+      <datalist id="dl177"></datalist>
+      <div class="tabla-cont"><table><thead><tr><th style="min-width:150px">Código</th><th>Descripción</th><th class="num">Exist.</th><th class="num">Cant.</th><th class="num">Costo Bs</th><th class="num" style="min-width:120px">Base Bs</th><th class="num">Total Bs</th><th></th></tr></thead>
+        <tbody id="ffRen"></tbody><tfoot><tr><td colspan="4"><button type="button" class="btn chico" id="ffMas">${ico('mas')} Renglón</button> <button type="button" class="btn chico" id="ffRep">Repartir con el mismo margen</button> <button type="button" class="btn chico" id="ffProp">Proponer otra vez</button></td>
+          <td class="num" id="ffCosto"></td><td class="num" id="ffSumBase"></td><td class="num" id="ffSumTot"></td><td></td></tr></tfoot></table></div><div id="ffCheck" class="det" style="margin-top:6px"></div>`
+      : `<div class="nota" style="margin-top:10px">${ico('libro')} El libro 177 de esta tienda todavía no arranca: la factura se registra sin renglones del libro.</div>`}
+    <form id="ffForm" class="grid2" style="margin-top:12px">
+      <label>Nº de factura<input name="numero" required autocomplete="off" inputmode="numeric" placeholder="Ej. 00006083"></label>
+      <label>Nº de control<input name="control" required autocomplete="off" placeholder="Ej. 00-000555"></label>
+      <div style="grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">${ico('check')} Registrar factura</button></div>
+    </form>`, 1040);
+  const r2 = n => Math.round(n * 100) / 100;
+  const pintarCli = () => {
+    if (cliente) {
+      $('#ffCli').innerHTML = `<p><b>Cliente de la factura:</b> ${esc(cliente.nombre)} · ${esc(cliente.tipoDoc)}-${esc(cliente.documento)} <button type="button" class="btn chico" id="ffCambiar">Cambiar</button></p>`;
+      $('#ffCambiar').onclick = () => { cliente = null; pintarCli(); cambiarTotal(); };
+      return;
+    }
+    $('#ffCli').innerHTML = `<label>Cliente de la factura (puede ser otro que el de la nota) ${buscadorClienteHtml('ffBus')}</label>`;
+    activarBuscadorCliente('ffBus', c => { cliente = c; if (esp() && !d.retCobroBs && !retPct) retPct = d.retPctDefecto; pintarCli(); cambiarTotal(); }, txt => {
+      S.facEstado = { ctxKey: JSON.stringify(ctx), renglones, total: totalCred, retPct };
+      formCliente(datosDesdeTexto(txt), c => { S.facEstado = { ctxKey: JSON.stringify(ctx), renglones, total: totalCred, retPct, cliente: c }; dialogoFacturaFiscal(ctx, alTerminar); });
+    });
+  };
+  pintarCli();
+  $('#ffCond').onchange = () => $('#ffDiasL').classList.toggle('oculto', $('#ffCond').value !== 'CREDITO');
+  const pintarTotales = () => {
+    $('#ffBase').textContent = 'Bs ' + usd(base); $('#ffIva').textContent = 'Bs ' + usd(iva);
+    if ($('#ffTotB')) $('#ffTotB').textContent = 'Bs ' + usd(total);
+    $('#ffTotUsd').textContent = `a ${usd(d.tasa)} = $ ${usd(d.tasa ? total / d.tasa : 0)}`;
+    const ret = calcRet();
+    $('#ffRet').innerHTML = d.retCobroBs ? `<div class="nota" style="margin-bottom:10px">${ico('nota')} Retención de IVA cobrada con la nota: <b>Bs ${usd(ret)}</b> (${usd(retPct, 0)} % del IVA). Queda <b>pendiente</b> hasta que el cliente entregue el comprobante. El cliente pagó Bs ${usd(total - ret)}.</div>`
+      : esp() ? `<div class="fila-form" style="margin-bottom:10px;align-items:flex-end"><label>Retención de IVA (contribuyente especial)<select id="ffRetPct">${[0, 75, 100].map(p => `<option value="${p}" ${p === retPct ? 'selected' : ''}>${p ? p + ' % del IVA' : 'Sin retención'}</option>`).join('')}</select></label>
+          ${ret ? `<label>Comprobante<select id="ffRetEst"><option value="PENDIENTE" ${retEst.estado !== 'ENTREGADA' ? 'selected' : ''}>Pendiente por entregar</option><option value="ENTREGADA" ${retEst.estado === 'ENTREGADA' ? 'selected' : ''}>Entregado</option></select></label>
+            ${retEst.estado === 'ENTREGADA' ? `<label>Nº de comprobante (14 dígitos)<input id="ffRetComp" inputmode="numeric" maxlength="20" value="${esc(retEst.comprobante)}" placeholder="20261200000123"></label><label>Fecha<input type="date" id="ffRetFec" value="${esc(retEst.fecha)}"></label>` : ''}
+            <div class="det" style="flex-basis:100%">Retiene <b>Bs ${usd(ret)}</b> · ${d.pagos.length ? `pagó Bs ${usd(d.pagadoBs)} (el total sube para incluir la retención)` : `neto a cobrar <b>Bs ${usd(total - ret)}</b>`}</div>` : ''}</div>` : '';
+    if ($('#ffRetPct')) $('#ffRetPct').onchange = () => { retPct = Number($('#ffRetPct').value); cambiarTotal(); };
+    if ($('#ffRetEst')) $('#ffRetEst').onchange = () => { retEst.estado = $('#ffRetEst').value; recalc(); };
+    if ($('#ffRetComp')) $('#ffRetComp').oninput = () => { retEst.comprobante = $('#ffRetComp').value; };
+    if ($('#ffRetFec')) $('#ffRetFec').onchange = () => { retEst.fecha = $('#ffRetFec').value; };
+  };
+  function cambiarTotal() { total = calcTotal(); recalc(); if (d.libroActivo && renglones.length) repartir(); pintarRen(); }
+  const repartir = () => {
+    const costo = renglones.reduce((s, l) => s + (l.costoBs || 0), 0);
+    let rb = base;
+    renglones.forEach((l, i) => { l.baseBs = i === renglones.length - 1 ? r2(rb) : r2(costo ? base * l.costoBs / costo : base / renglones.length); rb -= l.baseBs; });
+  };
+  const pintarRen = () => {
+    pintarTotales();
+    if (!d.libroActivo) return;
+    $('#ffRen').innerHTML = renglones.map((l, i) => `<tr><td><input class="mono" data-c="${i}" list="dl177" value="${esc(l.codigo || '')}" style="width:100%"></td><td>${esc(l.descripcion || '')}</td>
+      <td class="num">${l.existencia === undefined ? '' : und(l.existencia)}</td><td class="num"><input type="number" min="1" step="1" data-q="${i}" value="${l.cantidad || 1}" style="width:64px"></td>
+      <td class="num">${usd(l.costoBs || 0)}</td><td class="num"><input type="number" step="0.01" data-b="${i}" value="${l.baseBs || 0}" style="width:110px" class="${(l.baseBs || 0) + 0.005 < (l.costoBs || 0) ? 'error' : ''}"></td>
+      <td class="num">${usd(r2((l.baseBs || 0) * (1 + d.ivaPct / 100)))}</td><td><button type="button" class="btn chico" data-x="${i}">${ico('x')}</button></td></tr>`).join('');
+    const sb = r2(renglones.reduce((s, l) => s + (l.baseBs || 0), 0)), sc = r2(renglones.reduce((s, l) => s + (l.costoBs || 0), 0));
+    $('#ffCosto').textContent = usd(sc); $('#ffSumBase').textContent = usd(sb); $('#ffSumTot').textContent = usd(Math.abs(sb - base) <= 0.05 ? total : r2(sb * (1 + d.ivaPct / 100)));
+    const bajo = renglones.filter(l => (l.baseBs || 0) + 0.005 < (l.costoBs || 0)).length;
+    $('#ffCheck').innerHTML = Math.abs(sb - base) > 0.05 ? `<span class="rojo">Los renglones suman Bs ${usd(sb)} y la base es Bs ${usd(base)} (diferencia ${usd(r2(base - sb))}).</span>`
+      : bajo ? `<span class="rojo">${bajo} renglón(es) por debajo de su costo.</span>` : `<span class="verde">${ico('check')} Cuadra con la base · margen ${sc ? usd(sb / sc, 2) : '—'}</span>`;
+    $$('[data-c]').forEach(inp => {
+      sugerirCodigos177(inp, d.rif);
+      inp.onchange = async () => {
+        const i = Number(inp.dataset.c);
+        try {
+          const c = await call('costoCodigoFiscal', d.sede, inp.value.trim());
+          Object.assign(renglones[i], { codigo: c.codigo, descripcion: c.descripcion, existencia: c.existencia, costoU: c.costoU, costoBs: r2(c.costoU * (renglones[i].cantidad || 1)) });
+          pintarRen();
+        } catch (e) { fallo(e); }
+      };
+    });
+    $$('[data-q]').forEach(inp => inp.onchange = () => { const l = renglones[Number(inp.dataset.q)]; l.cantidad = Math.max(1, Math.round(Number(inp.value) || 1)); l.costoBs = r2((l.costoU || 0) * l.cantidad); pintarRen(); });
+    $$('[data-b]').forEach(inp => inp.onchange = () => { renglones[Number(inp.dataset.b)].baseBs = r2(Number(inp.value) || 0); pintarRen(); });
+    $$('[data-x]').forEach(b => b.onclick = () => { renglones.splice(Number(b.dataset.x), 1); pintarRen(); });
+  };
+  pintarRen();
+  if (d.libroActivo) {
+    $('#ffMas').onclick = () => { renglones.push({ codigo: '', cantidad: 1, costoBs: 0, baseBs: 0 }); pintarRen(); };
+    $('#ffRep').onclick = () => { repartir(); pintarRen(); };
+    $('#ffProp').onclick = async () => {
+      try { const p = await call('proponerRenglonesFactura', d.sede, total, d.notas.map(n => n.id)); renglones = p.renglones || []; if (p.aviso) aviso(p.aviso, 'error'); pintarRen(); } catch (e) { fallo(e); }
+    };
+  }
+  if ($('#ffTotal')) $('#ffTotal').onchange = () => { totalCred = r2(Number($('#ffTotal').value) || 0); cambiarTotal(); };
+  $('#ffForm').numero.focus();
+  $('#ffForm').onsubmit = async e => {
+    e.preventDefault();
+    if (!cliente) return aviso('Elige o registra el cliente de la factura (cédula o RIF).', 'error');
+    const f = e.target;
+    try {
+      const r = await conCarga(call('emitirFacturaFiscal', Object.assign({}, ctx, {
+        totalBs: totalCred, retPct: d.retCobroBs ? 0 : (esp() ? retPct : 0), retEstado: retEst.estado, retComprobante: retEst.comprobante, retFecha: retEst.fecha, clienteId: cliente.id, numero: f.numero.value, control: f.control.value, condicion: $('#ffCond').value, dias: Number($('#ffDias').value) || 0,
+        observacion: $('#ffObs').value, renglones: renglones.map(l => ({ codigo: l.codigo, cantidad: l.cantidad, baseBs: l.baseBs })) })));
+      cerrarModal();
+      aviso(`Factura ${r.numero} (control ${r.control}) registrada por Bs ${usd(r.totalBs)}.`, 'ok');
+      if (alTerminar) alTerminar(r);
+    } catch (err) { fallo(err); }
+  };
+}
+
+/** Detalle de una factura: renglones 177 y pagos. */
+async function verFacturaFiscal(id, alTerminar) {
+  let f;
+  try { f = await conCarga(call('detalleFactura', id)); } catch (e) { return fallo(e); }
+  abrirModal(`<h2>Factura ${esc(f.numero)} <span class="det">control ${esc(f.control)}</span></h2>
+    <p class="sub">${esc(f.fecha)} · ${esc(f.sede)}${f.rif ? ' · ' + esc(f.rif) : ''} · ${esc(f.clienteNombre)} (${esc(f.clienteDoc)}) · ${f.condicion === 'CREDITO' ? `a crédito, vence ${esc(f.vence)}` : 'contado'}
+      ${f.nota ? ` · notas ${esc(f.nota)}` : ' · sin nota'}${f.estado === 'ANULADA' ? ` · <b class="rojo">ANULADA</b> por ${esc(f.anuladaPor)}: ${esc(f.motivoAnulacion)}` : ''}</p>
+    <div class="resumen-pago" style="margin:12px 0"><div>Base<b>Bs ${usd(f.baseBs)}</b></div><div>IVA ${usd(f.ivaPct, 0)} %<b>Bs ${usd(f.ivaBs)}</b></div><div>Total<b>Bs ${usd(f.totalBs)}</b><span class="det">$ ${usd(f.total)} a ${usd(f.tasa)}</span></div></div>
+    ${f.renglones.length ? `<div class="tabla-cont"><table><thead><tr><th>Código</th><th>Descripción</th><th class="num">Cant.</th><th class="num">Costo 177</th><th class="num">Base</th><th class="num">IVA</th><th class="num">Total</th></tr></thead><tbody>
+      ${f.renglones.map(l => `<tr><td class="mono">${esc(l.codigo)}</td><td>${esc(l.descripcion)}</td><td class="num">${und(l.cantidad)}</td><td class="num">${usd(l.costoBs)}</td><td class="num">${usd(l.baseBs)}</td><td class="num">${usd(l.ivaBs)}</td><td class="num">${usd(l.totalBs)}</td></tr>`).join('')}
+      </tbody></table></div>` : '<p class="det">Sin renglones del libro 177.</p>'}
+    ${f.pagos.length ? `<h3 style="margin:12px 0 6px">Pagos que cubre</h3><div class="tabla-cont"><table><tbody>${f.pagos.map(p => `<tr><td>${esc(p.metodo || '')}</td><td class="mono">${esc(p.nota)}</td><td>${esc(p.banco || '')}</td><td class="mono">${esc(p.referencia || '')}</td><td class="num">Bs ${usd(p.montoBs)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${(f.retenciones || []).length ? `<p>${ico('nota')} <b>Retención de IVA:</b> ${f.retenciones.map(r => `Bs ${usd(r.montoBs)} (${usd(r.pct, 0)} %) · ${r.estado === 'ENTREGADA' ? `entregada, comprobante <span class="mono">${esc(r.comprobante)}</span>` : 'pendiente'}`).join(' · ')}</p>` : ''}
+    ${f.observacion ? `<p><b>Observación:</b> ${esc(f.observacion)}</p>` : ''}
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">${f.estado === 'ACTIVA' && puede('venta_anular') ? `<button class="btn rojo" id="vfAnu">Anular factura</button>` : ''}<button class="btn" data-cerrar>Cerrar</button></div>`, 920);
+  if ($('#vfAnu')) $('#vfAnu').onclick = () => anularFacturaDlg(f.id, () => { cerrarModal(); if (alTerminar) alTerminar(); });
+}
+
+/* ───────────── Fiscal → Por facturar y Facturas ───────────── */
+async function fsPorFacturar(cont, v) {
+  const f = S.fPorFac = S.fPorFac || { desde: hoyISO().slice(0, 8) + '01', hasta: hoyISO() };
+  cont.innerHTML = `<div class="panel"><div class="fila-form">
+      <label>Desde<input type="date" id="pfD" value="${esc(f.desde)}"></label><label>Hasta<input type="date" id="pfH" value="${esc(f.hasta)}"></label>
+      <button class="btn" id="pfOk">${ico('buscar')} Ver</button><div class="espacio"></div>
+      <button class="btn" id="pfCred">${ico('nota')} Factura a crédito sin nota</button><button class="btn primario" id="pfFac" disabled>${ico('nota')} Facturar seleccionados</button></div>
+      <p class="det" style="margin:6px 0 0">Pagos en Bs de ${esc(S.sede)} (punto de venta, transferencia, pago móvil y pagos sin notificar) que aún no tienen factura. Marca uno o varios del mismo cliente para hacer una sola factura.</p></div>
+    <div id="pfLista">${vacio('Cargando…', 'nota')}</div>`;
+  $('#pfOk').onclick = () => { f.desde = $('#pfD').value; f.hasta = $('#pfH').value; fsPorFacturar(cont, v); };
+  $('#pfCred').onclick = () => dialogoFacturaFiscal({ credito: true, sede: S.sede }, () => fsPorFacturar(cont, v));
+  let l;
+  try { l = await call('fiscalPorFacturar', { sede: S.sede, desde: f.desde, hasta: f.hasta }); } catch (e) { return fallo(e); }
+  if (S.vista !== 'fiscal') return;
+  const tot = l.reduce((s, p) => s + p.montoBs, 0);
+  $('#pfLista').innerHTML = !l.length ? vacio('No hay pagos en Bs por facturar en esas fechas.', 'check') : `
+    <div class="kpis" style="margin-bottom:12px"><div class="kpi mini ambar"><div class="t">Por facturar</div><b>Bs ${usd(tot)}</b><div class="var">${l.length} pagos</div></div>
+      <div class="kpi mini"><div class="t">Seleccionado</div><b id="pfSel">Bs 0,00</b><div class="var" id="pfSelN">ninguno</div></div></div>
+    <div class="panel tabla-cont"><table><thead><tr><th></th><th>Fecha</th><th>Nota</th><th>Cliente</th><th>Método</th><th>Banco / terminal</th><th>Referencia</th><th class="num">Monto Bs</th></tr></thead><tbody>
+    ${l.map((p, i) => `<tr><td><input type="checkbox" data-pf="${i}" style="width:18px;height:18px"></td><td>${esc(p.fecha)}</td><td class="mono">${esc(p.nota)}</td><td>${esc(p.cliente)}</td><td>${esc(p.metodo)}</td><td>${esc(p.banco)}</td><td class="mono">${esc(p.referencia)}</td><td class="num"><b>${usd(p.montoBs)}</b></td></tr>`).join('')}</tbody></table></div>`;
+  const sel = () => $$('[data-pf]:checked').map(c => l[Number(c.dataset.pf)]);
+  $$('[data-pf]').forEach(c => c.onchange = () => {
+    const s = sel();
+    $('#pfSel').textContent = 'Bs ' + usd(s.reduce((a, p) => a + p.montoBs, 0));
+    $('#pfSelN').textContent = s.length ? `${s.length} pago${s.length > 1 ? 's' : ''}` : 'ninguno';
+    $('#pfFac').disabled = !s.length;
+  });
+  $('#pfFac').onclick = () => dialogoFacturaFiscal({ pagos: sel().map(p => ({ hoja: p.hoja, id: p.id })) }, () => fsPorFacturar(cont, v));
+}
+
+async function fsFacturas(cont, v) {
+  const f = S.fFacF = S.fFacF || { desde: hoyISO().slice(0, 8) + '01', hasta: hoyISO(), estado: '' };
+  cont.innerHTML = `<div class="panel"><div class="fila-form">
+      <label>Desde<input type="date" id="ffD" value="${esc(f.desde)}"></label><label>Hasta<input type="date" id="ffH" value="${esc(f.hasta)}"></label>
+      <label>Estado<select id="ffE"><option value="">Todas</option><option value="ACTIVA" ${f.estado === 'ACTIVA' ? 'selected' : ''}>Activas</option><option value="ANULADA" ${f.estado === 'ANULADA' ? 'selected' : ''}>Anuladas</option></select></label>
+      <button class="btn" id="ffOk">${ico('buscar')} Ver</button><button class="btn" id="ffXl">${ico('libro')} Excel</button></div></div><div id="ffLista">${vacio('Cargando…', 'nota')}</div>`;
+  $('#ffOk').onclick = () => { Object.assign(f, { desde: $('#ffD').value, hasta: $('#ffH').value, estado: $('#ffE').value }); fsFacturas(cont, v); };
+  let l;
+  try { l = await call('listarFacturas', { sede: S.sede, desde: f.desde, hasta: f.hasta, estado: f.estado }); } catch (e) { return fallo(e); }
+  if (S.vista !== 'fiscal') return;
+  const act = l.filter(x => x.estado === 'ACTIVA');
+  $('#ffLista').innerHTML = !l.length ? vacio('No hay facturas en esas fechas.', 'nota') : `
+    <div class="kpis" style="margin-bottom:12px"><div class="kpi mini"><div class="t">Facturado</div><b>Bs ${usd(act.reduce((s, x) => s + x.totalBs, 0))}</b><div class="var">${act.length} facturas · IVA Bs ${usd(act.reduce((s, x) => s + x.ivaBs, 0))}</div></div>
+      <div class="kpi mini ambar"><div class="t">A crédito</div><b>Bs ${usd(act.reduce((s, x) => s + (x.condicion === 'CREDITO' ? x.saldoBs : 0), 0))}</b><div class="var">${act.filter(x => x.condicion === 'CREDITO').length} facturas</div></div></div>
+    <div class="panel tabla-cont"><table><thead><tr><th>Factura</th><th>Control</th><th>Fecha</th><th>Cliente</th><th>Notas</th><th>Pago</th><th class="num">Base Bs</th><th class="num">IVA Bs</th><th class="num">Total Bs</th><th>Estado</th></tr></thead><tbody>
+    ${l.map(x => `<tr class="clic" data-vf="${x.id}" style="${x.estado === 'ANULADA' ? 'opacity:.55' : ''}"><td class="mono">${esc(x.numero)}</td><td class="mono">${esc(x.control)}</td><td>${esc(x.fecha)}</td><td>${esc(x.clienteNombre)}<div class="det">${esc(x.clienteDoc)}</div></td>
+      <td class="mono">${esc(x.nota) || '<span class="det">sin nota</span>'}</td><td>${x.condicion === 'CREDITO' ? `Crédito<div class="det">vence ${esc(x.vence)}</div>` : esc(x.tipoPago || '—')}</td>
+      <td class="num">${usd(x.baseBs)}</td><td class="num">${usd(x.ivaBs)}</td><td class="num"><b>${usd(x.totalBs)}</b></td><td>${x.estado === 'ANULADA' ? '<span class="rojo">Anulada</span>' : 'Activa'}</td></tr>`).join('')}</tbody></table></div>`;
+  $$('[data-vf]').forEach(tr => tr.onclick = () => verFacturaFiscal(Number(tr.dataset.vf), () => fsFacturas(cont, v)));
+  $('#ffXl').onclick = () => descargarXlsx(`Facturas ${S.sede} ${f.desde} a ${f.hasta}`, [['Factura', 'Control', 'Fecha', 'Cliente', 'RIF/Cédula', 'Notas', 'Condición', 'Tipo de pago', 'Base Bs', 'IVA Bs', 'Total Bs', 'Tasa', 'Estado'].map(t => ({ v: t, b: true }))]
+    .concat(l.map(x => [x.numero, x.control, x.fecha, x.clienteNombre, x.clienteDoc, x.nota, x.condicion, x.tipoPago, { v: x.baseBs, m: true }, { v: x.ivaBs, m: true }, { v: x.totalBs, m: true }, x.tasa, x.estado])));
+}
+</script>
+<script>
+/* ───────────── Fiscal → Retenciones de IVA (pendientes / entregadas) ───────────── */
+async function fsRetenciones(cont, v) {
+  const f = S.fRet = S.fRet || { estado: 'PENDIENTE', desde: '', hasta: '' };
+  cont.innerHTML = `<div class="panel"><div class="fila-form">
+      <label>Estado<select id="rtE"><option value="PENDIENTE" ${f.estado === 'PENDIENTE' ? 'selected' : ''}>Pendientes</option><option value="ENTREGADA" ${f.estado === 'ENTREGADA' ? 'selected' : ''}>Entregadas</option><option value="" ${!f.estado ? 'selected' : ''}>Todas</option></select></label>
+      <label>Desde<input type="date" id="rtD" value="${esc(f.desde)}"></label><label>Hasta<input type="date" id="rtH" value="${esc(f.hasta)}"></label>
+      <button class="btn" id="rtOk">${ico('buscar')} Ver</button><button class="btn" id="rtXl">${ico('libro')} Excel</button></div>
+      <p class="det" style="margin:6px 0 0">Retenciones de IVA de contribuyentes especiales en ${esc(S.sede)}. Quedan pendientes hasta que el cliente entrega el comprobante de retención.</p></div>
+    <div id="rtLista">${vacio('Cargando…', 'nota')}</div>`;
+  $('#rtOk').onclick = () => { Object.assign(f, { estado: $('#rtE').value, desde: $('#rtD').value, hasta: $('#rtH').value }); fsRetenciones(cont, v); };
+  let l;
+  try { l = await call('fiscalRetenciones', { sede: S.sede, estado: f.estado, desde: f.desde, hasta: f.hasta }); } catch (e) { return fallo(e); }
+  if (S.vista !== 'fiscal') return;
+  const pend = l.filter(x => x.estado === 'PENDIENTE');
+  $('#rtLista').innerHTML = !l.length ? vacio(f.estado === 'PENDIENTE' ? 'No hay retenciones pendientes.' : 'No hay retenciones en esas fechas.', 'check') : `
+    <div class="kpis" style="margin-bottom:12px"><div class="kpi mini ambar"><div class="t">Pendientes</div><b>Bs ${usd(pend.reduce((s, x) => s + x.montoBs, 0))}</b><div class="var">${pend.length} retenciones</div></div>
+      <div class="kpi mini"><div class="t">Entregadas</div><b>Bs ${usd(l.filter(x => x.estado === 'ENTREGADA').reduce((s, x) => s + x.montoBs, 0))}</b><div class="var">${l.filter(x => x.estado === 'ENTREGADA').length} comprobantes</div></div></div>
+    <div class="panel tabla-cont"><table><thead><tr><th>Fecha</th><th>Cliente</th><th>Nota</th><th>Factura</th><th class="num">%</th><th class="num">Retención Bs</th><th>Estado</th><th>Comprobante</th><th></th></tr></thead><tbody>
+    ${l.map((x, k) => `<tr><td>${esc(x.fecha)}</td><td>${esc(x.cliente)}<div class="det">${esc(x.clienteDoc)}</div></td><td class="mono">${esc(x.nota) || '—'}</td><td class="mono">${esc(x.factura) || '<span class="det">sin factura</span>'}</td>
+      <td class="num">${x.pct ? usd(x.pct, 0) : '—'}</td><td class="num"><b>${usd(x.montoBs)}</b></td>
+      <td>${x.estado === 'ENTREGADA' ? '<span class="verde">Entregada</span>' : '<span class="ambar">Pendiente</span>'}</td>
+      <td class="mono">${x.comprobante ? esc(x.comprobante) + `<div class="det">${esc(x.fechaComprobante)}</div>` : ''}</td>
+      <td>${x.estado === 'PENDIENTE' ? `<button class="btn chico primario" data-rt="${k}">${ico('check')} Entregada</button>` : `<button class="btn chico" data-rp="${k}">Pendiente</button>`}</td></tr>`).join('')}</tbody></table></div>`;
+  const ref = x => x.id ? { id: x.id } : { hoja: x.hoja, pagoId: x.pagoId };
+  $$('[data-rt]').forEach(b => b.onclick = () => {
+    const x = l[Number(b.dataset.rt)];
+    abrirModal(`<h2>Retención entregada</h2><p class="sub">${esc(x.cliente)} · ${esc(x.factura ? 'factura ' + x.factura : 'nota ' + x.nota)} · Bs ${usd(x.montoBs)}</p>
+      <form id="rtF" class="grid2"><label>Nº de comprobante (14 dígitos)<input name="comp" required inputmode="numeric" maxlength="20" placeholder="Ej. 20261200000123"></label>
+        <label>Fecha del comprobante<input type="date" name="fecha" required value="${hoyISO()}"></label>
+        <div style="grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">${ico('check')} Marcar entregada</button></div></form>`, 560);
+    $('#rtF').comp.focus();
+    $('#rtF').onsubmit = async e => {
+      e.preventDefault();
+      try { await conCarga(call('marcarRetencion', ref(x), { comprobante: e.target.comp.value, fecha: e.target.fecha.value })); cerrarModal(); aviso('Retención marcada como entregada.', 'ok'); fsRetenciones(cont, v); } catch (err) { fallo(err); }
+    };
+  });
+  $$('[data-rp]').forEach(b => b.onclick = async () => {
+    const x = l[Number(b.dataset.rp)];
+    try { await conCarga(call('marcarRetencion', ref(x), { pendiente: true })); aviso('La retención volvió a pendiente.', 'ok'); fsRetenciones(cont, v); } catch (e) { fallo(e); }
+  });
+  $('#rtXl').onclick = () => descargarXlsx(`Retenciones IVA ${S.sede}`, [['Fecha', 'Cliente', 'RIF/Cédula', 'Nota', 'Factura', '%', 'Retención Bs', 'Estado', 'Comprobante', 'Fecha comprobante'].map(t => ({ v: t, b: true }))]
+    .concat(l.map(x => [x.fecha, x.cliente, x.clienteDoc, x.nota, x.factura, x.pct || '', { v: x.montoBs, m: true }, x.estado, x.comprobante, x.fechaComprobante || ''])));
+}
+</script>
+<script>
+/* ───────────── Entrega 14: Fiscal → Por cobrar (facturas a crédito) ───────────── */
+async function fsCxc(cont, v) {
+  const f = S.fCxc = S.fCxc || { estado: 'PENDIENTE', q: '' };
+  cont.innerHTML = `<div class="panel"><div class="fila-form">
+      <label>Estado<select id="cxE"><option value="PENDIENTE" ${f.estado === 'PENDIENTE' ? 'selected' : ''}>Con saldo</option><option value="PAGADA" ${f.estado === 'PAGADA' ? 'selected' : ''}>Pagadas</option><option value="" ${!f.estado ? 'selected' : ''}>Todas</option></select></label>
+      <label style="flex:1">Buscar<input id="cxQ" value="${esc(f.q)}" placeholder="Factura, cliente, RIF o nota"></label>
+      <button class="btn" id="cxOk">${ico('buscar')} Ver</button><button class="btn" id="cxXl">${ico('libro')} Excel</button></div>
+      <p class="det" style="margin:6px 0 0">Facturas fiscales a crédito de ${esc(S.sede)}. A cada una se le asignan pagos en Bs de notas de cualquier día que aún no tengan factura.</p></div>
+    <div id="cxLista">${vacio('Cargando…', 'nota')}</div>`;
+  $('#cxOk').onclick = () => { Object.assign(f, { estado: $('#cxE').value, q: $('#cxQ').value.trim() }); fsCxc(cont, v); };
+  $('#cxQ').onkeydown = e => { if (e.key === 'Enter') $('#cxOk').click(); };
+  let l;
+  try { l = await call('fiscalCxc', { sede: S.sede, estado: f.estado, q: f.q }); } catch (e) { return fallo(e); }
+  if (S.vista !== 'fiscal') return;
+  const pend = l.filter(x => x.saldoBs > 0.009);
+  $('#cxLista').innerHTML = !l.length ? vacio(f.estado === 'PENDIENTE' ? 'No hay facturas a crédito con saldo.' : 'No hay facturas a crédito.', 'check') : `
+    <div class="kpis" style="margin-bottom:12px"><div class="kpi mini ambar"><div class="t">Por cobrar</div><b>Bs ${usd(pend.reduce((s, x) => s + x.saldoBs, 0))}</b><div class="var">${pend.length} facturas</div></div>
+      <div class="kpi mini rojo"><div class="t">Vencido</div><b>Bs ${usd(pend.filter(x => x.vencida).reduce((s, x) => s + x.saldoBs, 0))}</b><div class="var">${pend.filter(x => x.vencida).length} facturas</div></div></div>
+    <div class="panel tabla-cont"><table><thead><tr><th>Factura</th><th>Fecha</th><th>Cliente</th><th>Vence</th><th class="num">Total Bs</th><th class="num">Retención</th><th class="num">Cobrado Bs</th><th class="num">Saldo Bs</th><th></th></tr></thead><tbody>
+    ${l.map((x, k) => `<tr><td class="mono">${esc(x.numero)}<div class="det">${esc(x.nota) || 'sin nota'}</div></td><td>${esc(x.fecha)}</td><td>${esc(x.clienteNombre)}<div class="det">${esc(x.clienteDoc)}</div></td>
+      <td class="${x.vencida ? 'rojo' : ''}">${esc(x.vence)}</td><td class="num">${usd(x.totalBs)}</td><td class="num">${x.retBs ? usd(x.retBs) : '—'}</td><td class="num">${usd(x.cobradoBs)}</td>
+      <td class="num"><b>${usd(x.saldoBs)}</b></td><td><button class="btn chico ${x.saldoBs > 0.009 ? 'primario' : ''}" data-cx="${k}">${x.saldoBs > 0.009 ? 'Asignar cobros' : 'Ver cobros'}</button></td></tr>`).join('')}</tbody></table></div>`;
+  $$('[data-cx]').forEach(b => b.onclick = () => dialogoCobrosFactura(l[Number(b.dataset.cx)].id, () => fsCxc(cont, v)));
+  $('#cxXl').onclick = () => descargarXlsx(`Cuentas por cobrar fiscales ${S.sede}`, [['Factura', 'Control', 'Fecha', 'Cliente', 'RIF/Cédula', 'Notas', 'Vence', 'Total Bs', 'Retención Bs', 'Cobrado Bs', 'Saldo Bs'].map(t => ({ v: t, b: true }))]
+    .concat(l.map(x => [x.numero, x.control, x.fecha, x.clienteNombre, x.clienteDoc, x.nota, x.vence, { v: x.totalBs, m: true }, { v: x.retBs, m: true }, { v: x.cobradoBs, m: true }, { v: x.saldoBs, m: true }])));
+}
+
+async function dialogoCobrosFactura(id, alTerminar) {
+  let d, pend;
+  try { [d, pend] = await conCarga(Promise.all([call('fiscalCobrosFactura', id), call('fiscalPorFacturar', { sede: S.sede })])); } catch (e) { return fallo(e); }
+  const f = d.factura, abierta = f.estado === 'ACTIVA' && f.saldoBs > 0.009;
+  let soloCliente = true;
+  const pintar = () => {
+    const lista = pend.filter(p => !soloCliente || p.clienteId === f.clienteId);
+    abrirModal(`<h2>Cobros de la factura ${esc(f.numero)}</h2>
+      <p class="sub">${esc(f.clienteNombre)} (${esc(f.clienteDoc)}) · total Bs ${usd(f.totalBs)}${f.retBs ? ` · retención Bs ${usd(f.retBs)}` : ''} · vence ${esc(f.vence)} · <b>saldo Bs ${usd(f.saldoBs)}</b></p>
+      ${d.cobros.length ? `<h3 style="margin:10px 0 6px">Cobros asignados</h3><div class="tabla-cont"><table><thead><tr><th>Fecha</th><th>Nota</th><th>Método</th><th>Referencia</th><th class="num">Bs</th><th></th></tr></thead><tbody>
+        ${d.cobros.map((c, k) => `<tr><td>${esc(c.fecha || '')}</td><td class="mono">${esc(c.nota)}</td><td>${esc(c.metodo || '')} ${esc(c.banco || '')}</td><td class="mono">${esc(c.referencia || '')}</td><td class="num">${usd(c.montoBs)}</td>
+          <td>${puede('fiscal') || puede('cxc') ? `<button class="btn chico" data-qc="${k}" title="Quitar: vuelve a «Por facturar»">${ico('x')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="det">Aún no tiene cobros asignados.</p>'}
+      ${abierta ? `<h3 style="margin:14px 0 6px">Pagos en Bs sin factura</h3>
+        <label style="display:flex;flex-direction:row;gap:6px;align-items:center;margin-bottom:6px"><input type="checkbox" id="dcSolo" ${soloCliente ? 'checked' : ''} style="width:16px;height:16px"> Solo pagos de ${esc(f.clienteNombre)}</label>
+        ${lista.length ? `<div class="tabla-cont" style="max-height:300px;overflow:auto"><table><thead><tr><th></th><th>Fecha</th><th>Nota</th><th>Cliente</th><th>Método</th><th>Referencia</th><th class="num">Bs</th></tr></thead><tbody>
+          ${lista.map(p => `<tr><td><input type="checkbox" data-pc="${esc(p.hoja)}:${p.id}" style="width:16px;height:16px"></td><td>${esc(p.fecha)}</td><td class="mono">${esc(p.nota)}</td><td>${esc(p.cliente)}</td><td>${esc(p.metodo)} ${esc(p.banco)}</td><td class="mono">${esc(p.referencia)}</td><td class="num">${usd(p.montoBs)}</td></tr>`).join('')}</tbody></table></div>`
+          : `<p class="det">No hay pagos en Bs sin factura${soloCliente ? ' de este cliente' : ''}.</p>`}
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;align-items:center"><span class="det" id="dcSel">Nada seleccionado</span><button class="btn" data-cerrar>Cerrar</button><button class="btn primario" id="dcAsig" disabled>${ico('check')} Asignar</button></div>`
+        : `<div style="display:flex;justify-content:flex-end;margin-top:12px"><button class="btn" data-cerrar>Cerrar</button></div>`}`, 980);
+    const sel = () => $$('[data-pc]:checked').map(c => { const [hoja, pid] = c.dataset.pc.split(':'); return pend.find(p => p.hoja === hoja && p.id === Number(pid)); });
+    $$('[data-pc]').forEach(c => c.onchange = () => {
+      const s = sel(), t = s.reduce((a, p) => a + p.montoBs, 0);
+      $('#dcSel').innerHTML = s.length ? `${s.length} pago(s) · Bs ${usd(t)}${t > f.saldoBs + 0.01 ? ' · <b class="rojo">pasa del saldo</b>' : ''}` : 'Nada seleccionado';
+      $('#dcAsig').disabled = !s.length || t > f.saldoBs + 0.01;
+    });
+    if ($('#dcSolo')) $('#dcSolo').onchange = () => { soloCliente = $('#dcSolo').checked; pintar(); };
+    if ($('#dcAsig')) $('#dcAsig').onclick = async () => {
+      try { await conCarga(call('fiscalAsignarCobros', id, sel().map(p => ({ hoja: p.hoja, id: p.id })))); aviso('Cobros asignados a la factura.', 'ok'); cerrarModal(); alTerminar && alTerminar(); } catch (e) { fallo(e); }
+    };
+    $$('[data-qc]').forEach(b => b.onclick = async () => {
+      const c = d.cobros[Number(b.dataset.qc)];
+      try { await conCarga(call('fiscalQuitarCobro', id, c.hoja, c.id)); aviso('El pago volvió a «Por facturar».', 'ok'); cerrarModal(); alTerminar && alTerminar(); } catch (e) { fallo(e); }
+    });
+  };
+  pintar();
+}
+
+/* ───────────── Entrega 14: Fiscal → Por pagar (facturas de compra) ───────────── */
+async function fsCxp(cont, v) {
+  const f = S.fCxpF = S.fCxpF || { estado: 'PENDIENTE', proveedor: '' };
+  const provs = (S.ini.proveedores || []).map(p => p.nombre);
+  cont.innerHTML = `<div class="panel"><div class="fila-form">
+      <label>Estado<select id="cpE"><option value="PENDIENTE" ${f.estado === 'PENDIENTE' ? 'selected' : ''}>Con saldo</option><option value="PAGADA" ${f.estado === 'PAGADA' ? 'selected' : ''}>Pagadas</option><option value="" ${!f.estado ? 'selected' : ''}>Todas</option></select></label>
+      <label style="min-width:220px">Proveedor<select id="cpP"><option value="">Todos</option>${provs.map(p => `<option ${p === f.proveedor ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select></label>
+      <button class="btn" id="cpOk">${ico('buscar')} Ver</button><button class="btn" id="cpXl">${ico('libro')} Excel</button></div>
+      <p class="det" style="margin:6px 0 0">Facturas de compra registradas en el libro fiscal (base + IVA en Bs). Se cruzan con los pagos en Bs al proveedor registrados en Cuentas por pagar.</p></div>
+    <div id="cpLista">${vacio('Cargando…', 'nota')}</div>`;
+  $('#cpOk').onclick = () => { Object.assign(f, { estado: $('#cpE').value, proveedor: $('#cpP').value }); fsCxp(cont, v); };
+  let l;
+  try { l = await call('fiscalCxp', { estado: f.estado, proveedor: f.proveedor }); } catch (e) { return fallo(e); }
+  if (S.vista !== 'fiscal') return;
+  $('#cpLista').innerHTML = !l.length ? vacio(f.estado === 'PENDIENTE' ? 'No hay facturas de compra con saldo.' : 'No hay facturas de compra en el libro.', 'check') : `
+    <div class="kpis" style="margin-bottom:12px"><div class="kpi mini ambar"><div class="t">Por pagar</div><b>Bs ${usd(l.reduce((s, x) => s + x.saldoBs, 0))}</b><div class="var">${l.filter(x => x.saldoBs > 0.009).length} facturas</div></div>
+      <div class="kpi mini"><div class="t">Pagado</div><b>Bs ${usd(l.reduce((s, x) => s + x.pagadoBs, 0))}</b><div class="var">cruzado con pagos</div></div></div>
+    <div class="panel tabla-cont"><table><thead><tr><th>Factura</th><th>Fecha</th><th>Proveedor</th><th>RIF libro</th><th class="num">Base Bs</th><th class="num">IVA Bs</th><th class="num">Total Bs</th><th class="num">Pagado Bs</th><th class="num">Saldo Bs</th><th></th></tr></thead><tbody>
+    ${l.map((x, k) => `<tr><td class="mono">${esc(x.factura)}<div class="det">${esc(x.numero)}</div></td><td>${esc(x.fecha)}</td><td>${esc(x.proveedor)}</td><td class="mono">${esc(x.rif)}</td>
+      <td class="num">${usd(x.baseBs)}</td><td class="num">${usd(x.ivaBs)}</td><td class="num">${usd(x.totalBs)}</td><td class="num">${usd(x.pagadoBs)}</td><td class="num"><b>${usd(x.saldoBs)}</b></td>
+      <td><button class="btn chico ${x.saldoBs > 0.009 ? 'primario' : ''}" data-cp="${k}">${x.saldoBs > 0.009 ? 'Cruzar pagos' : 'Ver pagos'}</button></td></tr>`).join('')}</tbody></table></div>`;
+  $$('[data-cp]').forEach(b => b.onclick = () => dialogoCruceCompra(l[Number(b.dataset.cp)], () => fsCxp(cont, v)));
+  $('#cpXl').onclick = () => descargarXlsx('Cuentas por pagar fiscales', [['Factura', 'Compra', 'Fecha', 'Proveedor', 'RIF', 'Base Bs', 'IVA Bs', 'Total Bs', 'Pagado Bs', 'Saldo Bs'].map(t => ({ v: t, b: true }))]
+    .concat(l.map(x => [x.factura, x.numero, x.fecha, x.proveedor, x.rif, { v: x.baseBs, m: true }, { v: x.ivaBs, m: true }, { v: x.totalBs, m: true }, { v: x.pagadoBs, m: true }, { v: x.saldoBs, m: true }])));
+}
+
+async function dialogoCruceCompra(x, alTerminar) {
+  let d;
+  try { d = await conCarga(call('fiscalPagosProveedor', x.proveedor, x.compraId)); } catch (e) { return fallo(e); }
+  const pagado = d.cruces.reduce((s, c) => s + c.montoBs, 0), saldo = Math.max(0, Math.round((x.totalBs - pagado) * 100) / 100);
+  const disp = d.abonos.filter(a => a.disponibleBs > 0.009);
+  abrirModal(`<h2>Pagos de la factura ${esc(x.factura)}</h2>
+    <p class="sub">${esc(x.proveedor)} · ${esc(x.fecha)} · total Bs ${usd(x.totalBs)} (base ${usd(x.baseBs)} + IVA ${usd(x.ivaBs)}) · <b>saldo Bs ${usd(saldo)}</b></p>
+    ${d.cruces.length ? `<h3 style="margin:10px 0 6px">Pagos cruzados</h3><div class="tabla-cont"><table><thead><tr><th>Pago</th><th>Fecha</th><th>Referencia</th><th class="num">Bs</th><th></th></tr></thead><tbody>
+      ${d.cruces.map(c => `<tr><td class="mono">${esc(c.numero)}</td><td>${esc(c.fecha)}</td><td class="mono">${esc(c.referencia)}</td><td class="num">${usd(c.montoBs)}</td><td><button class="btn chico" data-qx="${c.id}" title="Quitar cruce">${ico('x')}</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="det">Aún no tiene pagos cruzados.</p>'}
+    ${saldo > 0.009 ? `<h3 style="margin:14px 0 6px">Pagos en Bs a ${esc(x.proveedor)} por cruzar</h3>
+      ${disp.length ? `<div class="tabla-cont"><table><thead><tr><th>Pago</th><th>Fecha</th><th>Cuenta</th><th>Referencia</th><th class="num">Pago Bs</th><th class="num">Disponible Bs</th><th class="num">Cruzar Bs</th><th></th></tr></thead><tbody>
+        ${disp.map(a => `<tr><td class="mono">${esc(a.numero)}</td><td>${esc(a.fecha)}</td><td>${esc(a.cuenta)}</td><td class="mono">${esc(a.referencia)}</td><td class="num">${usd(a.montoBs)}</td><td class="num">${usd(a.disponibleBs)}</td>
+          <td class="num"><input type="number" step="0.01" min="0" data-ma="${a.id}" value="${Math.min(a.disponibleBs, saldo)}" style="width:120px"></td><td><button class="btn chico primario" data-cr="${a.id}">Cruzar</button></td></tr>`).join('')}</tbody></table></div>`
+        : `<p class="det">No hay pagos en Bs a este proveedor con monto por cruzar. Regístralos en Cuentas por pagar.</p>`}` : ''}
+    <div style="display:flex;justify-content:flex-end;margin-top:12px"><button class="btn" data-cerrar>Cerrar</button></div>`, 980);
+  $$('[data-cr]').forEach(b => b.onclick = async () => {
+    const m = Number($(`[data-ma="${b.dataset.cr}"]`).value) || 0;
+    try { await conCarga(call('fiscalCruzarPago', x.compraId, Number(b.dataset.cr), m)); aviso(`Bs ${usd(m)} cruzados con la factura ${x.factura}.`, 'ok'); cerrarModal(); alTerminar && alTerminar(); } catch (e) { fallo(e); }
+  });
+  $$('[data-qx]').forEach(b => b.onclick = async () => {
+    try { await conCarga(call('fiscalQuitarCruce', Number(b.dataset.qx))); aviso('Cruce quitado.', 'ok'); cerrarModal(); alTerminar && alTerminar(); } catch (e) { fallo(e); }
+  });
+}
+</script>
