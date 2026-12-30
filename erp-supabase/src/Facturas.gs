@@ -77,14 +77,12 @@ function facturarNota(token, notaId, datos) {
       cambiosNota.CLIENTE_DOC = (txt_(cliente.TIPO_DOC) || 'V') + '-' + txt_(cliente.DOCUMENTO);
       cambiosNota.CLIENTE_NOMBRE = txt_(cliente.NOMBRE);
     }
-    if (limpiarDoc_(cliente.DOCUMENTO).replace(/\D/g, '').length < 9) {
-      throw new Error('Para facturar, el cliente ' + txt_(cliente.NOMBRE) + ' necesita el RIF completo (9 dígitos, ej. V-12345678-9): edítalo en Clientes.');
-    }
+    const docFactura = rifParaFactura_(cliente, datos.rif);
     const d = desgloseFactura_(n, ivaVentaPct_());
     const id = Repo.siguiente('FACTURA');
     const fila = {
       ID: id, FECHA: new Date(), NOTA_ID: num_(n.ID), NOTA_NUMERO: txt_(n.NUMERO), SEDE: sede, CLIENTE_ID: num_(cliente.ID),
-      CLIENTE_DOC: (txt_(cliente.TIPO_DOC) || 'V') + '-' + txt_(cliente.DOCUMENTO), CLIENTE_NOMBRE: txt_(cliente.NOMBRE),
+      CLIENTE_DOC: docFactura, CLIENTE_NOMBRE: txt_(cliente.NOMBRE),
       NUMERO_FACTURA: numero, NUMERO_CONTROL: control, IVA_PCT: d.ivaPct, TASA: d.tasa,
       TOTAL_USD: d.total, BASE_USD: d.base, IVA_USD: d.iva, TOTAL_BS: d.totalBs, BASE_BS: d.baseBs, IVA_BS: d.ivaBs,
       ESTADO: 'ACTIVA', USUARIO: ses.usuario,

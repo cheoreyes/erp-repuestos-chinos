@@ -300,9 +300,7 @@ function emitirFacturaFiscal(token, datos) {
     if (repetida) throw new Error('En ' + sede + ' ya existe la factura ' + repetida.NUMERO_FACTURA + ' (control ' + repetida.NUMERO_CONTROL + '). Revisa los números.');
     if (!num_(datos.clienteId)) throw new Error('Elige o registra el cliente de la factura (cédula o RIF).');
     const cliente = clienteFila_(datos.clienteId);
-    if (limpiarDoc_(cliente.DOCUMENTO).replace(/\D/g, '').length < 9) {
-      throw new Error('Para facturar, el cliente ' + txt_(cliente.NOMBRE) + ' necesita el RIF completo (9 dígitos, ej. V-12345678-9): edítalo en Clientes.');
-    }
+    const docFactura = rifParaFactura_(cliente, datos.rif);
     const ivaPct = ivaVentaPct_();
     const baseBs = redondear_(c.totalBs / (1 + ivaPct / 100)), ivaBs = redondear_(c.totalBs - baseBs);
     // Renglones 177 (si el libro del RIF ya arrancó).
@@ -345,7 +343,7 @@ function emitirFacturaFiscal(token, datos) {
     const hoy = new Date();
     const fila = {
       ID: id, FECHA: hoy, NOTA_ID: c.notas.length === 1 ? num_(c.notas[0].ID) : '', NOTA_NUMERO: c.notas.map(function (n) { return txt_(n.NUMERO); }).join(', '), SEDE: sede,
-      CLIENTE_ID: num_(cliente.ID), CLIENTE_DOC: (txt_(cliente.TIPO_DOC) || 'V') + '-' + txt_(cliente.DOCUMENTO), CLIENTE_NOMBRE: txt_(cliente.NOMBRE),
+      CLIENTE_ID: num_(cliente.ID), CLIENTE_DOC: docFactura, CLIENTE_NOMBRE: txt_(cliente.NOMBRE),
       NUMERO_FACTURA: numero, NUMERO_CONTROL: control, IVA_PCT: ivaPct, TASA: c.tasa,
       TOTAL_USD: c.tasa ? redondear_(c.totalBs / c.tasa) : 0, BASE_USD: c.tasa ? redondear_(baseBs / c.tasa) : 0, IVA_USD: c.tasa ? redondear_(ivaBs / c.tasa) : 0,
       TOTAL_BS: c.totalBs, BASE_BS: baseBs, IVA_BS: ivaBs, ESTADO: 'ACTIVA', USUARIO: ses.usuario,

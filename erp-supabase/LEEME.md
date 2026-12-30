@@ -159,16 +159,21 @@ Tabla nueva: FISCAL_CXP_PAGOS. FISCAL_COMPRAS y FACTURA_PAGOS tienen columnas nu
 
 Tabla DEVOLUCIONES: columnas nuevas CUENTA_ID, BENEFICIARIO, BENEFICIARIO_DOC, BANCO_DESTINO y REFERENCIA. Pruebas: `test/prueba-e15.js` (798 verificaciones en total).
 
-## Entrega 16 — Consulta de cédula y validación del RIF (solo versión Supabase)
+## Entrega 16 — Consulta de cédula y RIF de la factura (solo versión Supabase)
 
-- **Consulta de cédula (cedula.com.ve):** al registrar un cliente nuevo con cédula V o E, el sistema la consulta y llena el nombre (nombres y apellidos) y el RIF completo (9 dígitos).
+- **Consulta de cédula (cedula.com.ve):** al registrar un cliente nuevo con cédula V o E, el sistema la consulta y llena el nombre (nombres y apellidos). El cliente queda guardado **con su cédula**, no con el RIF.
   - Se consulta al salir del campo «Cédula o RIF» o al pulsar Enter, solo si el nombre está vacío.
-  - Desde el punto de venta, «Registrar cliente nuevo con «12345678»» abre el formulario y consulta sola.
   - Si la cédula ya es de un cliente (por cédula o RIF), avisa «Ya es cliente» con el botón «Usar este cliente» y no gasta consulta.
-  - Si no aparece, el servicio falla o no está configurado, el nombre se escribe a mano como antes.
-  - Empresas (J, G) y pasaportes no se consultan: no hay servicio confiable para el RIF de empresas (el SENIAT no tiene API y usa captcha).
+  - Si no aparece, el servicio falla o no está configurado, el nombre se escribe a mano. Nada impide crear el cliente.
+  - Ya no se pregunta «no es un RIF completo» al guardar una persona con cédula (sí a empresas J y G).
+- **RIF de la factura:** al facturar (desde la nota o en Fiscal) aparece el campo «RIF de la factura», ya lleno y editable:
+  - si la ficha tiene el RIF completo, ese;
+  - si es una persona (V, E) con solo cédula, se verifica en cedula.com.ve y se toma su RIF; si el servicio no está configurado o no responde, se calcula (cédula + dígito del SENIAT);
+  - se puede cambiar si la factura va con otro RIF. El RIF escrito se revisa (letra + 9 dígitos y dígito verificador).
+  - El RIF sale solo en la factura (`FACTURAS.CLIENTE_DOC`); la ficha del cliente no cambia.
 - **Configuración → Parámetros:** `CEDULA_APP_ID` y `CEDULA_TOKEN` de la cuenta de cedula.com.ve (plan gratis: 75 consultas por hora).
-  - El token no se muestra después de guardarlo ni queda en la auditoría. La consulta sale desde el servidor (`src/Cedula.gs`), nunca desde el navegador.
-- **RIF:** un RIF de 9 dígitos (V, E, J, G) con el dígito verificador mal no se puede guardar en el cliente («El RIF … no es válido»).
+  - El token no se muestra después de guardarlo ni queda en la auditoría. Las consultas salen desde el servidor (`src/Cedula.gs`), nunca desde el navegador.
+- **RIF en la ficha:** un RIF de 9 dígitos (V, E, J, G) con el dígito verificador mal no se puede guardar.
   - Regla del SENIAT: letra (V=1, E=2, J=3, P=4, G=5) × 4 y los 8 dígitos por 3, 2, 7, 6, 5, 4, 3, 2; dígito = 11 − (suma mod 11), y 0 si da 10 u 11.
-- Pruebas: `test/prueba-e16.js` (servicio de cédulas simulado). El RIF de ejemplo de las pruebas viejas (V-12345678-9) se cambió a V-12345678-1, que es el válido.
+- La importación de clientes del Arranque ya no avisa «falta el RIF completo» para personas con cédula (sí para J y G).
+- Pruebas: `test/prueba-e16.js` (servicio de cédulas simulado). Se ajustaron tres pruebas viejas: el RIF de ejemplo (V-12345678-9 → V-12345678-1, el válido), facturar con solo cédula (ahora se puede) y el aviso del Arranque.

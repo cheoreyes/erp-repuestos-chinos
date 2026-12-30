@@ -25,7 +25,7 @@
   ok(aud.indexOf('token-secreto-prueba') < 0, 'el token no queda en la auditoría');
 
   const enc = R(`consultarCedula(__A, 'V', '23.456.789')`);
-  ok(enc.estado === 'ENCONTRADA' && enc.nombre === 'ANA MARIA PEREZ GIL' && enc.documento === '23456789' + dv && enc.rif, `trae nombres, apellidos y el RIF completo (${enc.nombre} V-${enc.documento})`);
+  ok(enc.estado === 'ENCONTRADA' && enc.nombre === 'ANA MARIA PEREZ GIL' && enc.documento === '23456789' && enc.rif === '23456789' + dv, `trae nombres y apellidos; el cliente queda con su cédula (${enc.nombre} V-${enc.documento})`);
   ok(R(`consultarCedula(__A, 'V', '23456780')`).estado === 'NO_ENCONTRADA', 'cédula que no aparece en el servicio');
   const err = R(`consultarCedula(__A, 'V', '23456781')`);
   ok(err.estado === 'ERROR' && /503/.test(err.mensaje) && err.mensaje.indexOf('token') < 0, 'si el servicio falla, avisa sin mostrar el token');
@@ -35,6 +35,18 @@
   const antes = R('__urlsCedula');
   const ex = R(`consultarCedula(__A, 'V', '23456789')`);
   ok(ex.estado === 'EXISTE' && ex.cliente.id === nuevo.id && R('__urlsCedula') === antes, 'si ya es cliente (por cédula o RIF), lo devuelve sin gastar consulta');
+  // Al facturar, el RIF sale del servicio; sin servicio se calcula (cédula + dígito). Empresas sin RIF completo no se facturan.
+  const antesF = R('__urlsCedula');
+  ok(R(`rifParaFactura_({ TIPO_DOC: 'V', DOCUMENTO: '23456789', NOMBRE: 'ANA' })`) === 'V-23456789' + dv && R('__urlsCedula') === antesF + 1, 'al facturar, el RIF se verifica en cedula.com.ve');
+  ok(R(`rifParaFactura_({ TIPO_DOC: 'V', DOCUMENTO: '23456781', NOMBRE: 'X' })`) === 'V-23456781' + R(`rifDigito_('V', '234567810')`), 'si el servicio falla, el RIF se calcula con el dígito del SENIAT');
+  ok(R(`rifParaFactura_({ TIPO_DOC: 'V', DOCUMENTO: 'V-29678610', NOMBRE: 'X' })`) === 'V-296786108', 'ejemplo real: V-29678610 → V-29678610-8');
+  ok(R(`rifParaFactura_({ TIPO_DOC: 'J', DOCUMENTO: '502800360', NOMBRE: 'X' })`) === 'J-502800360', 'quien ya tiene el RIF completo no gasta consulta');
+  falla(() => R(`rifParaFactura_({ TIPO_DOC: 'J', DOCUMENTO: '5028003', NOMBRE: 'EMPRESA X' })`), 'RIF completo', 'una empresa sin RIF completo no se factura');
+  ok(R(`rifFactura(__A, ${nuevo.id})`).fuente === 'SERVICIO' && R(`rifFactura(__A, ${nuevo.id})`).rif === 'V-23456789' + dv, 'la pantalla de facturar propone el RIF verificado');
+  ok(R(`rifParaFactura_({ TIPO_DOC: 'V', DOCUMENTO: '23456789', NOMBRE: 'ANA' }, 'J-50280036-0')`) === 'J-502800360', 'se puede facturar con otro RIF escrito en la factura');
+  falla(() => R(`rifParaFactura_({ TIPO_DOC: 'V', DOCUMENTO: '23456789', NOMBRE: 'ANA' }, 'J-50280036-5')`), 'no es válido', 'el RIF escrito se revisa con su dígito verificador');
+  falla(() => R(`rifParaFactura_({ TIPO_DOC: 'V', DOCUMENTO: '23456789', NOMBRE: 'ANA' }, 'V-2345678')`), '9 dígitos', 'el RIF escrito debe tener 9 dígitos');
   R('guardarParametro(__A, "CEDULA_TOKEN", "")');
+  ok(R(`rifParaFactura_({ TIPO_DOC: 'V', DOCUMENTO: '7654321', NOMBRE: 'X' })`) === 'V-07654321' + R(`rifDigito_('V', '076543210')`), 'sin servicio configurado, el RIF se calcula (cédula de 7 dígitos con cero)');
   R('guardarParametro(__A, "CEDULA_APP_ID", "")');
 }

@@ -298,7 +298,7 @@ function arranqueClientes_(ses, filas, err, avi, res) {
     if (CONTRIBUYENTES.indexOf(contrib) < 0) return err(L, 'Contribuyente inválido: ' + contrib + ' (usa NATURAL, ESPECIAL o EMPRESA).');
     const limite = numeroArranque_(f.LIMITE_CREDITO, 0), dias = numeroArranque_(f.DIAS_CREDITO, 0);
     if (isNaN(limite) || limite < 0 || isNaN(dias) || dias < 0) return err(L, 'Límite o días de crédito inválidos.');
-    if (documento.replace(/[^0-9]/g, '').length < 9) avi(L, tipoDoc + '-' + documento + ': falta el RIF completo (9 dígitos).');
+    if (['J', 'G'].indexOf(tipoDoc) >= 0 && documento.replace(/[^0-9]/g, '').length < 9) avi(L, tipoDoc + '-' + documento + ': falta el RIF completo (9 dígitos).');
     const datos = { TIPO_DOC: tipoDoc, DOCUMENTO: documento, NOMBRE: nombre, TELEFONO: txt_(f.TELEFONO), DIRECCION: txt_(f.DIRECCION),
       CORREO: correo, CONTRIBUYENTE: contrib, LIMITE_CREDITO: limite, DIAS_CREDITO: Math.floor(dias), CREDITO_ACTIVO: limite > 0 };
     const actual = existentes[base];

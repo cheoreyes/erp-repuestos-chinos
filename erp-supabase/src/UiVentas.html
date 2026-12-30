@@ -992,6 +992,21 @@ async function anularNotaDlg(id, venta) {
 }
 
 /* ─────────── Factura: la nota se convierte en factura con el IVA incluido ─────────── */
+/** Campo «RIF de la factura»: se propone (ficha, cedula.com.ve o calculado con la cédula) y se puede cambiar. */
+async function pintarRifFactura(caja, clienteId) {
+  if (!caja) return;
+  if (!clienteId) { caja.innerHTML = ''; return; }
+  caja.innerHTML = `<label style="max-width:360px">RIF de la factura<input placeholder="Consultando…" autocomplete="off" style="text-transform:uppercase"><span class="det"></span></label>`;
+  const inp = $('input', caja), nota = $('.det', caja);
+  let r;
+  try { r = await call('rifFactura', clienteId); } catch (e) { inp.placeholder = 'Ej. V-12345678-9'; return fallo(e); }
+  if (!inp.isConnected) return;
+  inp.placeholder = 'Ej. V-12345678-9';
+  if (!inp.value) inp.value = r.rif ? r.rif.slice(0, -1) + '-' + r.rif.slice(-1) : '';
+  nota.textContent = { FICHA: 'El de la ficha del cliente.', SERVICIO: 'Verificado en cedula.com.ve.', CALCULADO: 'Calculado con la cédula (sin consulta).', FALTA: 'Escribe el RIF completo de la empresa.' }[r.fuente] + (r.rif ? ' Cámbialo si la factura va con otro RIF.' : '');
+}
+const rifFacturaEscrito = caja => { const i = caja && $('input', caja); return i ? i.value.trim() : ''; };
+
 async function dialogoFacturar(n) {
   let d;
   try { d = await conCarga(call('previaFactura', n.id)); } catch (e) { return fallo(e); }
@@ -1005,13 +1020,15 @@ async function dialogoFacturar(n) {
       <div>Total factura<b>Bs ${usd(d.totalBs)}</b><span class="det">$ ${usd(d.total)}</span></div>
     </div>
     <div id="fcCli">${sinCliente ? `<label>Cliente de la factura (la nota es de consumidor final) ${buscadorClienteHtml('fcBus')}</label>` : `<p><b>Cliente:</b> ${esc(n.clienteNombre)} · ${esc(n.clienteDoc)}</p>`}</div>
+    <div id="fcRif" style="margin-top:8px"></div>
     <form id="fFac" class="grid2" style="margin-top:10px">
       <label>Nº de factura<input name="numero" required autocomplete="off" inputmode="numeric" placeholder="Ej. 00001234"></label>
       <label>Nº de control<input name="control" required autocomplete="off" placeholder="Ej. 00-000555"></label>
       <div style="grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">${ico('check')} Registrar factura</button></div>
     </form>`, 760);
   const pintarCli = () => {
-    if (!sinCliente) return;
+    if (!sinCliente) return pintarRifFactura($('#fcRif'), n.clienteId);
+    pintarRifFactura($('#fcRif'), cliente ? cliente.id : 0);
     if (cliente) {
       $('#fcCli').innerHTML = `<p><b>Cliente:</b> ${esc(cliente.nombre)} · ${esc(cliente.tipoDoc)}-${esc(cliente.documento)} <button type="button" class="btn chico" id="fcCambiar">Cambiar</button></p>`;
       $('#fcCambiar').onclick = () => { cliente = null; $('#fcCli').innerHTML = `<label>Cliente de la factura (la nota es de consumidor final) ${buscadorClienteHtml('fcBus')}</label>`; pintarCli(); };
@@ -1030,7 +1047,7 @@ async function dialogoFacturar(n) {
     if (sinCliente && !cliente) return aviso('Elige o registra el cliente de la factura (cédula o RIF).', 'error');
     const f = e.target;
     try {
-      const r = await conCarga(call('facturarNota', n.id, { numero: f.numero.value, control: f.control.value, clienteId: cliente ? cliente.id : '' }));
+      const r = await conCarga(call('facturarNota', n.id, { numero: f.numero.value, control: f.control.value, clienteId: cliente ? cliente.id : '', rif: rifFacturaEscrito($('#fcRif')) }));
       aviso(`Nota ${n.numero} facturada: factura ${r.numero}, control ${r.control}.`, 'ok');
       detalleNota(n.id);
       if (S.vista === 'notas') vNotas($('#vista'));
@@ -1426,7 +1443,7 @@ function formCliente(c, alGuardar) {
     </form>`, 760);
   const f = $('#fCli');
   (c.documento ? f.nombre : f.documento).focus();
-  // Cliente nuevo con cédula V o E: se consulta en cedula.com.ve y se llena el nombre (y el RIF completo).
+  // Cliente nuevo con cédula V o E: se consulta en cedula.com.ve y se llena el nombre (el cliente queda con su cédula).
   let ultimaCed = '';
   const consultarCed = async () => {
     const info = $('#cliCed'), tipo = f.tipoDoc.value, doc = f.documento.value.replace(/\D/g, '');
@@ -1441,7 +1458,7 @@ function formCliente(c, alGuardar) {
     } else if (r.estado === 'ENCONTRADA') {
       if (!f.nombre.value.trim()) f.nombre.value = r.nombre;
       f.documento.value = r.documento;
-      info.innerHTML = `${ico('check')} Datos tomados de cedula.com.ve${r.rif ? ', con su RIF completo' : ''}. Revisa el nombre antes de guardar.`;
+      info.innerHTML = `${ico('check')} Nombre tomado de cedula.com.ve. Revisa el nombre antes de guardar.`;
       if (document.activeElement === f.nombre || document.activeElement === f.documento) f.telefono.focus();
     } else if (r.estado === 'NO_ENCONTRADA') info.innerHTML = `${ico('alerta')} La cédula no aparece en el servicio de consulta: escribe el nombre a mano.`;
     else if (r.estado === 'ERROR') { info.innerHTML = `${ico('alerta')} ${esc(r.mensaje || 'No se pudo consultar la cédula.')} Escribe el nombre a mano.`; ultimaCed = ''; }
@@ -1458,9 +1475,9 @@ function formCliente(c, alGuardar) {
       contribuyente: f.contribuyente.value, observacion: f.observacion.value };
     d.correo = f.correo.value;
     if (credito) { d.limite = f.limite.value; d.dias = f.dias.value; d.creditoActivo = f.creditoActivo.checked; }
-    // El RIF completo tiene 9 dígitos (V-12345678-9). Con menos se avisa, sin bloquear; para facturar sí se exige.
+    // Las personas (V, E) se guardan con su cédula: al facturar, el RIF se toma de cedula.com.ve o se calcula.
     const dig = String(d.documento).replace(/\D/g, '').length;
-    if (dig < 9 && !confirm(`El documento tiene ${dig} dígitos: no es un RIF completo (ej. ${d.tipoDoc}-12345678-9).\nPara facturarle hará falta el RIF completo.\n\n¿Guardar así?`)) { f.documento.focus(); return; }
+    if (dig < 9 && ['J', 'G'].includes(d.tipoDoc) && !confirm(`El RIF de una empresa tiene 9 dígitos (ej. ${d.tipoDoc}-12345678-9) y este tiene ${dig}.\nPara facturarle hará falta el RIF completo.\n\n¿Guardar así?`)) { f.documento.focus(); return; }
     try { const r = await conCarga(call('guardarCliente', d)); cerrarModal(); aviso(`Cliente ${r.nombre} guardado.`, 'ok'); if (alGuardar) alGuardar(r); } catch (err) { fallo(err); }
   };
 }

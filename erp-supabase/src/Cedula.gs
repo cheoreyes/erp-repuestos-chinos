@@ -66,9 +66,61 @@ function consultarCedula(token, tipoDoc, documento) {
   }
   const nombre = [d.primer_nombre, d.segundo_nombre, d.primer_apellido, d.segundo_apellido]
     .map(function (s) { return txt_(s).trim(); }).filter(String).join(' ').toUpperCase().replace(/\s+/g, ' ');
-  // Con el RIF completo (8 dígitos + verificador) el cliente queda listo para facturar.
-  const rif = limpiarDoc_(d.rif).replace(/^[VE]/, '');
-  const cedula8 = ('00000000' + ced).slice(-8);
-  const documentoFinal = /^\d{9}$/.test(rif) && rif.slice(0, 8) === cedula8 && rifValido_(tipo, rif) ? rif : ced;
-  return { estado: 'ENCONTRADA', nombre: nombre, tipoDoc: tipo, documento: documentoFinal, rif: documentoFinal.length === 9 };
+  // El cliente se guarda con su cédula; el RIF se toma al facturar (rifParaFactura_).
+  return { estado: 'ENCONTRADA', nombre: nombre, tipoDoc: tipo, documento: ced, rif: rifDeServicio_(tipo, ced, d.rif) };
+}
+
+/** RIF (9 dígitos) que devolvió el servicio, solo si corresponde a la cédula y su dígito es válido; si no, ''. */
+function rifDeServicio_(tipo, ced, rifTxt) {
+  const rif = limpiarDoc_(rifTxt).replace(/^[VE]/, '');
+  return /^\d{9}$/.test(rif) && rif.slice(0, 8) === ('00000000' + ced).slice(-8) && rifValido_(tipo, rif) ? rif : '';
+}
+
+/**
+ * RIF propuesto para la factura: { rif: 'V-123456789' o '', fuente: FICHA | SERVICIO | CALCULADO | FALTA }.
+ * Si el cliente (V o E) solo tiene la cédula, se verifica en cedula.com.ve y se toma su RIF; si el servicio no está
+ * configurado o no responde, se calcula (cédula + dígito del SENIAT). Empresas (J, G) y pasaportes: el de la ficha.
+ */
+function rifPropuesto_(cliente) {
+  const tipo = txt_(cliente.TIPO_DOC).toUpperCase() || 'V';
+  const n = limpiarDoc_(cliente.DOCUMENTO).replace(/^[VEJGP]/, '').replace(/\D/g, '');
+  if (n.length === 9) return { rif: tipo + '-' + n, fuente: 'FICHA' };
+  const ced = n.replace(/^0+/, '');
+  if (['V', 'E'].indexOf(tipo) < 0 || ced.length < 5 || ced.length > 8) return { rif: '', fuente: 'FALTA' };
+  const appId = config_('CEDULA_APP_ID', ''), clave = config_('CEDULA_TOKEN', '');
+  if (appId && clave) {
+    const resp = UrlFetchApp.fetch(CEDULA_API_URL + '?app_id=' + encodeURIComponent(appId) + '&token=' + encodeURIComponent(clave) +
+      '&nacionalidad=' + tipo + '&cedula=' + ced, { muteHttpExceptions: true });
+    let j = null;
+    try { j = JSON.parse(resp.getContentText()); } catch (e) { j = null; }
+    const rif = j && !j.error && j.data ? rifDeServicio_(tipo, ced, j.data.rif) : '';
+    if (rif) return { rif: tipo + '-' + rif, fuente: 'SERVICIO' };
+  }
+  const ocho = ('00000000' + ced).slice(-8);
+  return { rif: tipo + '-' + ocho + rifDigito_(tipo, ocho + '0'), fuente: 'CALCULADO' };
+}
+
+/** RIF que se propone en la pantalla de facturar (se puede cambiar si la factura va con otro RIF). */
+function rifFactura(token, clienteId) {
+  const ses = sesion_(token);
+  exigir_(ses, 'facturar');
+  return rifPropuesto_(clienteFila_(clienteId));
+}
+
+/**
+ * Documento (TIPO-RIF de 9 dígitos) con que sale la factura. rifEscrito: el que se dejó o cambió en la pantalla;
+ * se revisa su dígito verificador. Sin él, el propuesto.
+ */
+function rifParaFactura_(cliente, rifEscrito) {
+  const esc = limpiarDoc_(rifEscrito);
+  if (esc) {
+    const m = /^([VEJGP])?(\d{9})$/.exec(esc);
+    if (!m) throw new Error('El RIF de la factura debe tener la letra y 9 dígitos (ej. V-12345678-9).');
+    const tipo = m[1] || txt_(cliente.TIPO_DOC).toUpperCase() || 'V';
+    if (!rifValido_(tipo, m[2])) throw new Error('El RIF ' + tipo + '-' + m[2].slice(0, 8) + '-' + m[2].slice(8) + ' no es válido: el dígito verificador no corresponde. Revísalo.');
+    return tipo + '-' + m[2];
+  }
+  const p = rifPropuesto_(cliente);
+  if (!p.rif) throw new Error('Para facturar, el cliente ' + txt_(cliente.NOMBRE) + ' necesita el RIF completo (9 dígitos, ej. J-12345678-9): escríbelo en la factura o en su ficha.');
+  return p.rif;
 }

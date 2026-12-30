@@ -373,6 +373,7 @@ async function dialogoFacturaFiscal(ctx, alTerminar) {
       <div>Total factura${credito ? `<input type="number" step="0.01" id="ffTotal" value="${total || ''}" placeholder="Total Bs con IVA" style="margin-top:4px">` : `<b id="ffTotB"></b>`}<span class="det" id="ffTotUsd"></span></div></div>
     <div id="ffRet"></div>
     <div id="ffCli"></div>
+    <div id="ffRif" style="margin-top:8px"></div>
     <div class="fila-form" style="margin-top:8px">
       <label>Condición<select id="ffCond"><option value="CONTADO" ${credito ? '' : 'selected'}>Contado</option><option value="CREDITO" ${credito ? 'selected' : ''}>Crédito</option></select></label>
       <label id="ffDiasL" class="${credito ? '' : 'oculto'}">Días de crédito<input type="number" id="ffDias" min="0" value="${d.diasCredito}"></label>
@@ -391,6 +392,7 @@ async function dialogoFacturaFiscal(ctx, alTerminar) {
     </form>`, 1040);
   const r2 = n => Math.round(n * 100) / 100;
   const pintarCli = () => {
+    pintarRifFactura($('#ffRif'), cliente ? cliente.id : 0);
     if (cliente) {
       $('#ffCli').innerHTML = `<p><b>Cliente de la factura:</b> ${esc(cliente.nombre)} · ${esc(cliente.tipoDoc)}-${esc(cliente.documento)} <button type="button" class="btn chico" id="ffCambiar">Cambiar</button></p>`;
       $('#ffCambiar').onclick = () => { cliente = null; pintarCli(); cambiarTotal(); };
@@ -468,7 +470,7 @@ async function dialogoFacturaFiscal(ctx, alTerminar) {
     const f = e.target;
     try {
       const r = await conCarga(call('emitirFacturaFiscal', Object.assign({}, ctx, {
-        totalBs: totalCred, retPct: d.retCobroBs ? 0 : (esp() ? retPct : 0), retEstado: retEst.estado, retComprobante: retEst.comprobante, retFecha: retEst.fecha, clienteId: cliente.id, numero: f.numero.value, control: f.control.value, condicion: $('#ffCond').value, dias: Number($('#ffDias').value) || 0,
+        totalBs: totalCred, retPct: d.retCobroBs ? 0 : (esp() ? retPct : 0), retEstado: retEst.estado, retComprobante: retEst.comprobante, retFecha: retEst.fecha, clienteId: cliente.id, rif: rifFacturaEscrito($('#ffRif')), numero: f.numero.value, control: f.control.value, condicion: $('#ffCond').value, dias: Number($('#ffDias').value) || 0,
         observacion: $('#ffObs').value, renglones: renglones.map(l => ({ codigo: l.codigo, cantidad: l.cantidad, baseBs: l.baseBs })) })));
       cerrarModal();
       aviso(`Factura ${r.numero} (control ${r.control}) registrada por Bs ${usd(r.totalBs)}.`, 'ok');
