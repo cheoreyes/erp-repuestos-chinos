@@ -16,7 +16,10 @@ function getConfiguracion(token) {
     }),
     roles: Repo.filas('ROLES').map(function (r) { return { rol: txt_(r.ROL), descripcion: txt_(r.DESCRIPCION), permisos: txt_(r.PERMISOS), tope: num_(r.TOPE_DESCUENTO) }; }),
     sedes: sedes_(),
-    parametros: Repo.filas('CONFIG').map(function (c) { return { clave: txt_(c.CLAVE), valor: txt_(c.VALOR), descripcion: txt_(c.DESCRIPCION) }; }),
+    parametros: Repo.filas('CONFIG').map(function (c) {
+      const secreto = PARAMETROS_SECRETOS.indexOf(txt_(c.CLAVE)) >= 0;
+      return { clave: txt_(c.CLAVE), valor: secreto ? '' : txt_(c.VALOR), descripcion: txt_(c.DESCRIPCION), secreto: secreto, guardado: secreto && !!txt_(c.VALOR) };
+    }),
     permisosDisponibles: PERMISOS_DISPONIBLES,
     cuentasBanco: cuentasBanco_(),
     puntosVenta: puntosVenta_(),
@@ -115,10 +118,13 @@ function guardarParametro(token, clave, valor) {
     if (valor.some(function (s) { return ['BCV', 'EURO', 'USDT'].indexOf(s) < 0; })) throw new Error('Las tasas obligatorias pueden ser BCV, EURO y USDT, separadas por coma.');
     valor = valor.join(',');
   }
+  const secreto = PARAMETROS_SECRETOS.indexOf(clave) >= 0;
+  if (secreto) valor = txt_(valor).trim();
   const antes = txt_(p.VALOR);
   Repo.actualizar('CONFIG', p._fila, { VALOR: txt_(valor) });
   limpiarCaches_();
-  auditar_(ses, 'CONFIG', 'PARAMETRO', clave, { antes: antes, despues: valor });
+  // El valor de un parámetro secreto (token) no queda en la auditoría: solo si se guardó o se borró.
+  auditar_(ses, 'CONFIG', 'PARAMETRO', clave, secreto ? { secreto: valor ? 'CAMBIADO' : 'BORRADO' } : { antes: antes, despues: valor });
   return true;
 }
 

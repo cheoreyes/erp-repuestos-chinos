@@ -158,3 +158,17 @@ Tabla nueva: FISCAL_CXP_PAGOS. FISCAL_COMPRAS y FACTURA_PAGOS tienen columnas nu
   - Los abonos de Cuentas por pagar ya se repartían igual.
 
 Tabla DEVOLUCIONES: columnas nuevas CUENTA_ID, BENEFICIARIO, BENEFICIARIO_DOC, BANCO_DESTINO y REFERENCIA. Pruebas: `test/prueba-e15.js` (798 verificaciones en total).
+
+## Entrega 16 — Consulta de cédula y validación del RIF (solo versión Supabase)
+
+- **Consulta de cédula (cedula.com.ve):** al registrar un cliente nuevo con cédula V o E, el sistema la consulta y llena el nombre (nombres y apellidos) y el RIF completo (9 dígitos).
+  - Se consulta al salir del campo «Cédula o RIF» o al pulsar Enter, solo si el nombre está vacío.
+  - Desde el punto de venta, «Registrar cliente nuevo con «12345678»» abre el formulario y consulta sola.
+  - Si la cédula ya es de un cliente (por cédula o RIF), avisa «Ya es cliente» con el botón «Usar este cliente» y no gasta consulta.
+  - Si no aparece, el servicio falla o no está configurado, el nombre se escribe a mano como antes.
+  - Empresas (J, G) y pasaportes no se consultan: no hay servicio confiable para el RIF de empresas (el SENIAT no tiene API y usa captcha).
+- **Configuración → Parámetros:** `CEDULA_APP_ID` y `CEDULA_TOKEN` de la cuenta de cedula.com.ve (plan gratis: 75 consultas por hora).
+  - El token no se muestra después de guardarlo ni queda en la auditoría. La consulta sale desde el servidor (`src/Cedula.gs`), nunca desde el navegador.
+- **RIF:** un RIF de 9 dígitos (V, E, J, G) con el dígito verificador mal no se puede guardar en el cliente («El RIF … no es válido»).
+  - Regla del SENIAT: letra (V=1, E=2, J=3, P=4, G=5) × 4 y los 8 dígitos por 3, 2, 7, 6, 5, 4, 3, 2; dígito = 11 − (suma mod 11), y 0 si da 10 u 11.
+- Pruebas: `test/prueba-e16.js` (servicio de cédulas simulado). El RIF de ejemplo de las pruebas viejas (V-12345678-9) se cambió a V-12345678-1, que es el válido.

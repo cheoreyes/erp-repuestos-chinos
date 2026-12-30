@@ -235,6 +235,7 @@ function guardarCliente(token, d) {
   if (TIPOS_DOC.indexOf(tipoDoc) < 0) throw new Error('Tipo de documento no válido.');
   const documento = limpiarDoc_(d.documento);
   if (documento.length < 5) throw new Error('El número de cédula o RIF no es válido.');
+  if (!rifValido_(tipoDoc, documento)) { const n = documento.replace(/\D/g, ''); throw new Error('El RIF ' + tipoDoc + '-' + n.slice(0, 8) + '-' + n.slice(8) + ' no es válido: el dígito verificador no corresponde. Revísalo.'); }
   const nombre = txt_(d.nombre).toUpperCase().replace(/\s+/g, ' ');
   if (nombre.length < 3) throw new Error('Escribe el nombre o la razón social del cliente.');
   const contrib = CONTRIBUYENTES.indexOf(txt_(d.contribuyente)) >= 0 ? txt_(d.contribuyente) : 'NATURAL';

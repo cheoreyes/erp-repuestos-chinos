@@ -309,6 +309,8 @@ const ROLES_INICIALES = [
 const CONFIG_INICIAL = [
   ['EMPRESA_NOMBRE', 'Repuestos Chinos', 'Nombre que aparece en la barra y reportes'],
   ['TASA_API_URL', 'https://ve.dolarapi.com/v1/dolares/oficial', 'Servicio para obtener la tasa BCV automáticamente'],
+  ['CEDULA_APP_ID', '', 'Consulta de cédulas (cedula.com.ve): APP-ID de la cuenta. Vacío = no se consulta y el nombre se escribe a mano'],
+  ['CEDULA_TOKEN', '', 'Consulta de cédulas (cedula.com.ve): token de la cuenta. No se muestra después de guardarlo'],
   ['AJUSTE_AUTOAPROBAR', 'NO', 'SI = quien tiene permiso de aprobar puede aprobar sus propios ajustes (el administrador siempre puede)'],
   ['PERMITIR_STOCK_NEGATIVO', 'NO', 'SI = se puede vender (facturar) sin existencia y la existencia queda en negativo. NO = solo se vende lo que hay en la tienda'],
   ['DIAS_CREDITO_PROVEEDOR', '30', 'Días de crédito por defecto en compras a crédito'],

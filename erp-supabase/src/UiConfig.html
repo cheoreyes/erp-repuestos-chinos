@@ -220,10 +220,12 @@ function cfBancos() {
 }
 function cfParametros() {
   $('#cfCont').innerHTML = S.cfg.parametros.map(p => `<form class="panel fila-form" data-k="${esc(p.clave)}"><label style="flex:0 0 260px">${esc(p.clave)}<small style="font-weight:400">${esc(p.descripcion)}</small></label>
-    <label style="flex:1">Valor<input name="v" value="${esc(p.valor)}"></label><button class="btn">Guardar</button></form>`).join('');
+    <label style="flex:1">Valor${p.secreto ? `<input name="v" type="password" autocomplete="new-password" placeholder="${p.guardado ? '•••••• guardado: escribe uno nuevo para cambiarlo' : 'Sin guardar'}">` : `<input name="v" value="${esc(p.valor)}">`}</label><button class="btn">Guardar</button></form>`).join('');
   $$('#cfCont form').forEach(f => f.addEventListener('submit', async e => {
     e.preventDefault();
-    try { await conCarga(call('guardarParametro', f.dataset.k, f.v.value)); aviso('Parámetro guardado.', 'ok'); S.ini = await call('refrescarInicial'); } catch (err) { fallo(err); }
+    const p = S.cfg.parametros.find(x => x.clave === f.dataset.k) || {};
+    if (p.secreto && !f.v.value.trim() && !(p.guardado && confirm(`¿Borrar ${p.clave}? Sin él no se consultan cédulas.`))) return;
+    try { await conCarga(call('guardarParametro', f.dataset.k, f.v.value)); aviso('Parámetro guardado.', 'ok'); if (p.secreto) { p.guardado = !!f.v.value.trim(); cfParametros(); } S.ini = await call('refrescarInicial'); } catch (err) { fallo(err); }
   }));
 }
 /* ─────────── Arranque 2027: cargas iniciales y vaciado ─────────── */

@@ -1410,6 +1410,7 @@ function formCliente(c, alGuardar) {
       <label>Tipo<select name="tipoDoc">${[['V', 'V · Venezolano'], ['E', 'E · Extranjero'], ['J', 'J · Jurídico'], ['G', 'G · Gobierno'], ['P', 'P · Pasaporte']].map(o => `<option value="${o[0]}" ${o[0] === (c.tipoDoc || 'V') ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></label>
       <label>Cédula o RIF<input name="documento" value="${esc(c.documento || '')}" required inputmode="numeric"></label>
       <label>Tipo de contribuyente<select name="contribuyente">${[['NATURAL', 'Persona natural'], ['ESPECIAL', 'Contribuyente especial'], ['EMPRESA', 'Empresa']].map(o => `<option value="${o[0]}" ${o[0] === (c.contribuyente || 'NATURAL') ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></label>
+      <div id="cliCed" class="det" style="grid-column:1/-1;min-height:0"></div>
       <label style="grid-column:span 2">Nombre o razón social<input name="nombre" value="${esc(c.nombre || '')}" required></label>
       <label>Teléfono<input name="telefono" value="${esc(c.telefono || '')}"></label>
       <label style="grid-column:span 2">Dirección fiscal<input name="direccion" value="${esc(c.direccion || '')}" placeholder="Calle, sector, ciudad"></label>
@@ -1425,6 +1426,32 @@ function formCliente(c, alGuardar) {
     </form>`, 760);
   const f = $('#fCli');
   (c.documento ? f.nombre : f.documento).focus();
+  // Cliente nuevo con cédula V o E: se consulta en cedula.com.ve y se llena el nombre (y el RIF completo).
+  let ultimaCed = '';
+  const consultarCed = async () => {
+    const info = $('#cliCed'), tipo = f.tipoDoc.value, doc = f.documento.value.replace(/\D/g, '');
+    if (c.id || !['V', 'E'].includes(tipo) || doc.length < 5 || doc.length > 9 || f.nombre.value.trim()) return;
+    const k = tipo + doc; if (k === ultimaCed) return; ultimaCed = k;
+    info.innerHTML = `${ico('buscar')} Consultando la cédula ${esc(tipo)}-${esc(doc)}…`;
+    let r; try { r = await call('consultarCedula', tipo, doc); } catch (e) { info.textContent = ''; ultimaCed = ''; return fallo(e); }
+    if (!$('#fCli') || f.tipoDoc.value + f.documento.value.replace(/\D/g, '') !== k) return;
+    if (r.estado === 'EXISTE') {
+      info.innerHTML = `${ico('usuario')} Ya es cliente: <b>${esc(r.cliente.nombre)}</b> · ${esc(r.cliente.tipoDoc)}-${esc(r.cliente.documento)} <button type="button" class="btn chico" id="cliUsar">Usar este cliente</button>`;
+      $('#cliUsar').onclick = () => { cerrarModal(); if (alGuardar) alGuardar(r.cliente); else fichaCliente(r.cliente.id); };
+    } else if (r.estado === 'ENCONTRADA') {
+      if (!f.nombre.value.trim()) f.nombre.value = r.nombre;
+      f.documento.value = r.documento;
+      info.innerHTML = `${ico('check')} Datos tomados de cedula.com.ve${r.rif ? ', con su RIF completo' : ''}. Revisa el nombre antes de guardar.`;
+      if (document.activeElement === f.nombre || document.activeElement === f.documento) f.telefono.focus();
+    } else if (r.estado === 'NO_ENCONTRADA') info.innerHTML = `${ico('alerta')} La cédula no aparece en el servicio de consulta: escribe el nombre a mano.`;
+    else if (r.estado === 'ERROR') { info.innerHTML = `${ico('alerta')} ${esc(r.mensaje || 'No se pudo consultar la cédula.')} Escribe el nombre a mano.`; ultimaCed = ''; }
+    else info.textContent = '';
+  };
+  f.documento.addEventListener('blur', consultarCed);
+  f.documento.addEventListener('keydown', e => { if (e.key === 'Enter' && !f.nombre.value.trim()) { e.preventDefault(); consultarCed(); } });
+  f.documento.addEventListener('input', () => { if (!c.id) { $('#cliCed').textContent = ''; ultimaCed = ''; } });
+  f.tipoDoc.addEventListener('change', () => { if (!c.id) $('#cliCed').textContent = ''; ultimaCed = ''; consultarCed(); });
+  if (!c.id && c.documento) consultarCed();
   f.onsubmit = async e => {
     e.preventDefault();
     const d = { id: c.id || '', tipoDoc: f.tipoDoc.value, documento: f.documento.value, nombre: f.nombre.value, telefono: f.telefono.value, direccion: f.direccion.value,

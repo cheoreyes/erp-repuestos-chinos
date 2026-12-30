@@ -53,7 +53,9 @@ if (vIni > 0 && vFin > vIni) fuente = fuente.slice(0, vIni) + "console.log('  (v
   ['  return __abrirOrig(t, d); }`);', '  __pruebaEstricta = !!d.__estricto; return __abrirOrig(t, d); }`);\nR(`var __ajusOrig = ajustesApertura_; ajustesApertura_ = function (a, b, c, d, e) { if (typeof __pruebaEstricta !== "undefined" && __pruebaEstricta) return __ajusOrig(a, b, c, d, e); };`);'],
   // Al cobrar, el delivery pagado sale del efectivo de la caja (ya no de una cuenta).
   ["ok(gp[0] === ctx.__CB, 'la salida queda en la cuenta de la empresa');", "ok(!gp[0], 'al cobrar, el delivery «Pagado» sale del efectivo de la caja, no de una cuenta');"],
-  ["falla(() => R('registrarNota(__V,{sede:\"AV\",tipo:\"VENTA\",tipoPrecio:\"P1\",clienteId:__CL,items:[{itemId:__IV,cantidad:1}],pagos:[{metodo:\"EFECTIVO_USD\",monto:1000}],vuelto:\"SALDO_FAVOR\",delivery:{paga:\"TIENDA\",monto:3,origen:\"CUENTA\"}})'), 'de qué cuenta', 'delivery desde cuenta pide la cuenta');", ""]]
+  ["falla(() => R('registrarNota(__V,{sede:\"AV\",tipo:\"VENTA\",tipoPrecio:\"P1\",clienteId:__CL,items:[{itemId:__IV,cantidad:1}],pagos:[{metodo:\"EFECTIVO_USD\",monto:1000}],vuelto:\"SALDO_FAVOR\",delivery:{paga:\"TIENDA\",monto:3,origen:\"CUENTA\"}})'), 'de qué cuenta', 'delivery desde cuenta pide la cuenta');", ""],
+  // Entrega 16: el RIF se valida con su dígito verificador; el de la prueba (V-12345678-9) estaba inventado.
+  ['documento:"V-12345678-9"', 'documento:"V-12345678-1"']]
   .forEach(([a, b]) => { if (fuente.indexOf(a) < 0) throw new Error('No se encontró en prueba.js: ' + a); fuente = fuente.split(a).join(b); });
 // Pruebas propias de la versión Supabase, antes del resumen.
 const extra = fs.readdirSync(__dirname).filter(f => /^prueba-.+\.js$/.test(f)).sort().map(f => fs.readFileSync(path.join(__dirname, f), 'utf8')).join('\n');
