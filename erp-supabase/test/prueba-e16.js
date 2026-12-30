@@ -16,6 +16,11 @@
       primer_nombre: 'ana', segundo_nombre: 'maria', cne: {} } } : ced === '23456780' ? { error: true, error_str: 'Cédula no encontrada', data: false } : null;
     return { getResponseCode: function () { return r ? 200 : 503; }, getContentText: function () { return r ? JSON.stringify(r) : 'Service Unavailable'; } };
   }; true`);
+  // Un sistema ya instalado no tiene los parámetros nuevos: se agregan al abrir Configuración.
+  R(`(function(){ Repo.filas('CONFIG').filter(function (c) { return /^CEDULA_/.test(txt_(c.CLAVE)); })
+    .forEach(function (c) { Repo.actualizar('CONFIG', c._fila, { CLAVE: 'PRUEBA_' + txt_(c.CLAVE) }); }); limpiarCaches_(); return true; })()`);
+  ok(!R(`Repo.filas('CONFIG').some(function (c) { return txt_(c.CLAVE) === 'CEDULA_TOKEN'; })`), 'un sistema instalado antes no tiene los parámetros de cédula');
+  ok(R('getConfiguracion(__A)').parametros.filter(p => /^CEDULA_/.test(p.clave)).length === 2, 'al abrir Configuración aparecen CEDULA_APP_ID y CEDULA_TOKEN');
   ok(R(`consultarCedula(__A, 'V', '23456789')`).estado === 'SIN_CONFIGURAR', 'sin APP-ID y token no se consulta');
   R('guardarParametro(__A, "CEDULA_APP_ID", "app-prueba")');
   R('guardarParametro(__A, "CEDULA_TOKEN", "token-secreto-prueba")');

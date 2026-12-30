@@ -6,6 +6,7 @@
 function getConfiguracion(token) {
   const ses = sesion_(token);
   exigir_(ses, 'config');
+  completarConfig_();   // parámetros nuevos de entregas posteriores a la instalación (ej. CEDULA_APP_ID)
   return {
     usuarios: Repo.filas('USUARIOS').map(function (u) {
       return {
