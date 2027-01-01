@@ -408,7 +408,7 @@ function imprimirCierre(c) {
   const den = m => Object.keys((c.conteoDet && c.conteoDet[m]) || {}).map(d => `<tr><td>${d === 'otros' ? 'Otros' : MON[m] + ' ' + d}</td><td class="n">${d === 'otros' ? '' : c.conteoDet[m][d]}</td><td class="n">${usd(d === 'otros' ? c.conteoDet[m][d] : c.conteoDet[m][d] * Number(d))}</td></tr>`).join('');
   const fila = m => `<tr><td>${m === 'USD' ? 'Dólares' : 'Bolívares'}</td><td class="n">${usd(c.fondo[m])}</td><td class="n">${usd((r.efectivo || {})[m])}</td><td class="n">${usd((r.vueltos || {})[m])}</td><td class="n">${usd((r.egresos || {})[m])}</td><td class="n">${usd((r.devoluciones || {})[m])}</td><td class="n">${usd(c.esperado[m])}</td><td class="n">${usd(c.contado[m])}</td><td class="n"><b>${usd(c.diferencia[m])}</b></td></tr>`;
   vistaImpresion(`Cierre ${c.numero}`, `${c.sede} · ${c.usuario}`, `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Cierre ${esc(c.numero)}</title><style>${ESTILO_DOC}</style></head><body>
-    <div class="cab"><div><h1>Cierre de caja ${esc(c.numero)}</h1><div>${esc(S.ini.empresa)} · Tienda ${esc(c.sede)}</div></div><div style="text-align:right">Cajero: <b>${esc(c.usuario)}</b><div>Apertura: ${esc(c.apertura)}</div><div>Cierre: ${esc(c.cierre)}</div></div></div>
+    <div class="cab">${membreteDoc(c.sede, 'CIERRE', `<div><h1>Cierre de caja ${esc(c.numero)}</h1><div>${esc(S.ini.empresa)} · Tienda ${esc(c.sede)}</div></div>`, `<div><b>Cierre de caja ${esc(c.numero)}</b> · Tienda ${esc(c.sede)}</div>`)}<div style="text-align:right">Cajero: <b>${esc(c.usuario)}</b><div>Apertura: ${esc(c.apertura)}</div><div>Cierre: ${esc(c.cierre)}</div></div></div>
     ${['USD', 'BS'].map(m => `<table class="solo-ticket"><thead><tr><th>${m === 'USD' ? 'Dólares' : 'Bolívares'}</th><th class="n"></th></tr></thead><tbody>
       <tr><td>Fondo</td><td class="n">${usd(c.fondo[m])}</td></tr><tr><td>Cobrado en efectivo</td><td class="n">${usd((r.efectivo || {})[m])}</td></tr><tr><td>Vueltos</td><td class="n">− ${usd((r.vueltos || {})[m])}</td></tr>
       <tr><td>Egresos</td><td class="n">− ${usd((r.egresos || {})[m])}</td></tr><tr><td>Devoluciones</td><td class="n">− ${usd((r.devoluciones || {})[m])}</td></tr><tr><td><b>Esperado</b></td><td class="n"><b>${usd(c.esperado[m])}</b></td></tr>
@@ -425,7 +425,7 @@ function imprimirCierre(c) {
       <tr><td>Abonos de créditos cobrados</td><td class="n">$ ${usd(r.ventas.abonos)}</td></tr>${r.ventas.postventaN ? `<tr><td>Devoluciones y cambios (${r.ventas.postventaN})</td><td class="n">$ ${usd(r.ventas.postventa)}</td></tr>` : ''}</tbody></table>` : ''}
     ${c.observacion ? `<p><b>Observación:</b> ${esc(c.observacion)}</p>` : ''}
     ${(c.correcciones || []).map(x => `<p><b>Corregido</b> ${esc(x.fecha)} por ${esc(x.nombre || x.usuario)}: ${esc(x.motivo)} (antes: contado $ ${usd(x.antes.contado.USD)} / Bs ${usd(x.antes.contado.BS)})</p>`).join('')}
-    <div class="f"><div>Cajero</div><div>Supervisor</div></div></body></html>`, { ticket: true });
+    <div class="f"><div>Cajero</div><div>Supervisor</div></div>${pieDoc(c.sede, 'CIERRE')}</body></html>`, { ticket: true });
 }
 
 /** Botón de la barra superior con el estado de la caja de la tienda. */

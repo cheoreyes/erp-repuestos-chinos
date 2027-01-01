@@ -720,7 +720,7 @@ async function imprimirCompra(id) {
   try { c = await conCarga(call('getCompra', id)); } catch (e) { return fallo(e); }
   const m = puede('ver_costos') || puede('cxp');
   const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(c.numero)}</title><style>${ESTILO_DOC}</style></head><body>
-    <div class="cab"><div><h1>${esc(c.empresa)}</h1><div>${esc(c.sedeNombre)} ${c.sedeRazon ? '· ' + esc(c.sedeRazon) : ''} ${c.sedeRif ? '· RIF ' + esc(c.sedeRif) : ''}</div><div>Comprobante de compra (recepción de mercancía)</div></div>
+    <div class="cab">${membreteDoc(c.sede, 'COMPRA', `<div><h1>${esc(c.empresa)}</h1><div>${esc(c.sedeNombre)} ${c.sedeRazon ? '· ' + esc(c.sedeRazon) : ''} ${c.sedeRif ? '· RIF ' + esc(c.sedeRif) : ''}</div><div>Comprobante de compra (recepción de mercancía)</div></div>`, '<div>Comprobante de compra (recepción de mercancía)</div>')}
       <div style="text-align:right"><h1>${esc(c.numero)}</h1><span class="est">${esc(c.estado.replace('_', ' '))}</span>${c.traza === 'MODIFICADO' ? ' <span class="est">MODIFICADO</span>' : ''}</div></div>
     <div class="g"><div><b>Proveedor:</b> <span class="pv" style="background:${esc(c.color)}"></span>${esc(c.proveedor)}</div><div><b>Factura:</b> ${esc(c.factura)} del ${esc(c.fechaFactura)}</div>
       <div><b>Condición:</b> ${CONDICION_TXT[c.condicion]}${c.vence ? ' · vence ' + esc(c.vence) : ''}</div><div><b>Registrada:</b> ${esc(c.fecha)} por ${esc(c.registradoPor)}</div>
@@ -733,7 +733,7 @@ async function imprimirCompra(id) {
       ${c.ajuste ? `<tr><td>Ajuste ${esc(c.ajusteObs)}</td><td class="n">${c.ajuste > 0 ? '+' : '−'} $ ${usd(Math.abs(c.ajuste))}</td></tr>` : ''}<tr class="g2"><td>Total</td><td class="n">$ ${usd(c.total)}</td></tr>
       <tr><td>Saldo por pagar</td><td class="n">$ ${usd(c.saldo)}</td></tr></table>` : ''}
     <p>Unidades recibidas: <b>${c.items.reduce((s, i) => s + i.cantidad, 0)}</b></p>
-    <div class="f"><div>Recibido por</div><div>Revisado por</div></div></body></html>`;
+    <div class="f"><div>Recibido por</div><div>Revisado por</div></div>${pieDoc(c.sede, 'COMPRA')}</body></html>`;
   vistaImpresion('Compra ' + c.numero, 'Vista previa del comprobante de compra', doc, { ticket: true });
 }
 

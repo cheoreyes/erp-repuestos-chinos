@@ -236,6 +236,7 @@ function datosIniciales_(ses) {
     ivaComprasPct: num_(config_('IVA_COMPRAS_PCT', '16')),
     ivaVentaPct: num_(config_('IVA_VENTA_PCT', '16')),
     fotos: fotosPorItem_(),
+    impresion: impresion_(),
     redondeoEntero: config_('REDONDEO_ENTERO', 'NO') === 'SI',
     precioDefecto: ['P1', 'P2', 'AUTO'].indexOf(config_('PRECIO_DEFECTO', 'P2').toUpperCase()) >= 0 ? config_('PRECIO_DEFECTO', 'P2').toUpperCase() : 'P2',
   };

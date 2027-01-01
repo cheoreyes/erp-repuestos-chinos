@@ -44,47 +44,48 @@ const METRICAS_CERO = function () {
 };
 
 /** {sede: métricas} de ventas, utilidad, gastos, compras, cobros y pérdidas entre desde y hasta. */
-function metricasPeriodo_(desde, hasta, enSede) {
+function metricasPeriodo_(desde, hasta, enSede, k) {
+  k = k || function () { return 1; };
   const dentro = function (f) { const d = diaISO_(f); return d >= desde && d <= hasta; };
   const m = {};
   const de = function (s) { s = txt_(s); return m[s] = m[s] || METRICAS_CERO(); };
   Repo.filas('NOTAS').forEach(function (n) {
     if (!notaVendida_(n) || !enSede(n.SEDE) || !dentro(n.FECHA)) return;
-    const x = de(n.SEDE), iva = num_(n.IVA_USD), u = num_(n.UTILIDAD_REAL) - iva;
-    x.notas++; x.ventas += num_(n.TOTAL_USD); x.iva += iva; x.utilidad += u;
-    if (txt_(n.CONDICION) === 'CREDITO') x.credito += num_(n.TOTAL_USD);
+    const x = de(n.SEDE), kf = k(n.FECHA), iva = num_(n.IVA_USD) * kf, u = (num_(n.UTILIDAD_REAL) * kf) - iva;
+    x.notas++; x.ventas += num_(n.TOTAL_USD) * kf; x.iva += iva; x.utilidad += u;
+    if (txt_(n.CONDICION) === 'CREDITO') x.credito += num_(n.TOTAL_USD) * kf;
   });
   Repo.filas('DEVOLUCIONES').forEach(function (d) {
     if (!num_(d.ID) || !enSede(d.SEDE) || !dentro(d.FECHA)) return;
     const x = de(d.SEDE);
-    x.ventas += num_(d.DIFERENCIA); x.utilidad += num_(d.UTILIDAD_DELTA); x.devoluciones++;
+    x.ventas += num_(d.DIFERENCIA) * k(d.FECHA); x.utilidad += num_(d.UTILIDAD_DELTA) * k(d.FECHA); x.devoluciones++;
   });
   Repo.anuales('PAGOS').forEach(function (h) {
-    Repo.filas(h).forEach(function (p) { if (p.ESTADO === 'ACTIVO' && enSede(p.SEDE) && dentro(p.FECHA)) de(p.SEDE).cobrado += num_(p.MONTO_USD); });
+    Repo.filas(h).forEach(function (p) { if (p.ESTADO === 'ACTIVO' && enSede(p.SEDE) && dentro(p.FECHA)) de(p.SEDE).cobrado += num_(p.MONTO_USD) * k(p.FECHA); });
   });
   const gastos = {};
-  Repo.filas('GASTOS').forEach(function (g) { if (num_(g.ID) && txt_(g.ESTADO) !== 'ANULADO' && dentro(g.FECHA)) gastos[num_(g.ID)] = txt_(g.NATURALEZA) || 'OPERATIVO'; });
+  Repo.filas('GASTOS').forEach(function (g) { if (num_(g.ID) && txt_(g.ESTADO) !== 'ANULADO' && dentro(g.FECHA)) gastos[num_(g.ID)] = { nat: txt_(g.NATURALEZA) || 'OPERATIVO', k: k(g.FECHA) }; });
   Repo.filas('GASTOS_REPARTO').forEach(function (r) {
-    const nat = gastos[num_(r.GASTO_ID)];
-    if (!nat || !enSede(r.SEDE)) return;
-    de(r.SEDE)[nat] += num_(r.MONTO_USD);
+    const gx = gastos[num_(r.GASTO_ID)];
+    if (!gx || !enSede(r.SEDE)) return;
+    de(r.SEDE)[gx.nat] += num_(r.MONTO_USD) * gx.k;
   });
   Repo.filas('COMPRAS').forEach(function (c) {
     if (txt_(c.ESTADO) === 'ANULADA' || !enSede(c.SEDE) || !dentro(c.FECHA)) return;
-    de(c.SEDE).compras += num_(c.TOTAL);
+    de(c.SEDE).compras += num_(c.TOTAL) * k(c.FECHA);
   });
   // Pérdidas: ajustes de clase PERDIDA, garantías rechazadas y piezas dañadas de clientes.
   Repo.filas('AJUSTES').forEach(function (a) {
-    if (a.ESTADO === 'APROBADO' && txt_(a.CLASE) === 'PERDIDA' && enSede(a.SEDE) && dentro(a.FECHA_RESUELTO || a.FECHA)) de(a.SEDE).perdidas += Math.abs(num_(a.TOTAL_COSTO));
+    if (a.ESTADO === 'APROBADO' && txt_(a.CLASE) === 'PERDIDA' && enSede(a.SEDE) && dentro(a.FECHA_RESUELTO || a.FECHA)) de(a.SEDE).perdidas += Math.abs(num_(a.TOTAL_COSTO)) * k(a.FECHA_RESUELTO || a.FECHA);
   });
   Repo.filas('GARANTIAS').forEach(function (g) {
-    if (g.ESTADO === 'RECHAZADA' && enSede(g.SEDE) && g.FECHA_RESUELTO && dentro(g.FECHA_RESUELTO)) de(g.SEDE).perdidas += num_(g.CANTIDAD) * num_(g.COSTO);
+    if (g.ESTADO === 'RECHAZADA' && enSede(g.SEDE) && g.FECHA_RESUELTO && dentro(g.FECHA_RESUELTO)) de(g.SEDE).perdidas += num_(g.CANTIDAD) * num_(g.COSTO) * k(g.FECHA_RESUELTO);
   });
   const devs = {};
-  Repo.filas('DEVOLUCIONES').forEach(function (d) { if (num_(d.ID) && enSede(d.SEDE) && dentro(d.FECHA)) devs[num_(d.ID)] = txt_(d.SEDE); });
+  Repo.filas('DEVOLUCIONES').forEach(function (d) { if (num_(d.ID) && enSede(d.SEDE) && dentro(d.FECHA)) devs[num_(d.ID)] = { s: txt_(d.SEDE), k: k(d.FECHA) }; });
   Repo.filas('DEVOLUCIONES_DET').forEach(function (x) {
-    const s = devs[num_(x.DEVOLUCION_ID)];
-    if (s && x.SENTIDO === 'DEVUELTO' && x.DESTINO === 'PERDIDA') de(s).perdidas += num_(x.CANTIDAD) * num_(x.COSTO_UNIT);
+    const dv = devs[num_(x.DEVOLUCION_ID)];
+    if (dv && x.SENTIDO === 'DEVUELTO' && x.DESTINO === 'PERDIDA') de(dv.s).perdidas += num_(x.CANTIDAD) * num_(x.COSTO_UNIT) * dv.k;
   });
   Object.keys(m).forEach(function (s) { cerrarMetricas_(m[s]); });
   return m;
@@ -151,19 +152,20 @@ function posicionZonas_(zonas) {
   return p;
 }
 /** Flujo por zona en el período: pagos a proveedores, gastos pagados y préstamos (entradas y salidas). */
-function flujoZonas_(desde, hasta, zonas) {
+function flujoZonas_(desde, hasta, zonas, k) {
+  k = k || function () { return 1; };
   const dentro = function (f) { const d = diaISO_(f); return d >= desde && d <= hasta; };
   const p = {};
   zonas.forEach(function (z) { p[z] = { pagosProveedores: 0, gastosPagados: 0, prestamosRecibidos: 0, prestamosPagados: 0, prestamosDados: 0, prestamosCobrados: 0 }; });
   Repo.filas('CXP_ABONOS').forEach(function (a) {
     const z = p[txt_(a.ZONA)];
-    if (z && txt_(a.TIPO) === 'PAGO' && txt_(a.ESTADO) !== 'ANULADO' && dentro(a.FECHA)) z.pagosProveedores += num_(a.MONTO_USD);
+    if (z && txt_(a.TIPO) === 'PAGO' && txt_(a.ESTADO) !== 'ANULADO' && dentro(a.FECHA)) z.pagosProveedores += num_(a.MONTO_USD) * k(a.FECHA);
   });
   const gz = {};
   Repo.filas('GASTOS').forEach(function (g) { if (txt_(g.ESTADO) !== 'ANULADO') gz[num_(g.ID)] = txt_(g.ZONA); });
   Repo.filas('GASTOS_PAGOS').forEach(function (x) {
     const z = p[gz[num_(x.GASTO_ID)]];
-    if (z && txt_(x.ESTADO) === 'ACTIVO' && dentro(x.FECHA)) z.gastosPagados += num_(x.MONTO_USD);
+    if (z && txt_(x.ESTADO) === 'ACTIVO' && dentro(x.FECHA)) z.gastosPagados += num_(x.MONTO_USD) * k(x.FECHA);
   });
   const pr = {};
   Repo.filas('PRESTAMOS').forEach(function (x) { if (txt_(x.ESTADO) !== 'ANULADO') pr[num_(x.ID)] = x; });
@@ -171,8 +173,8 @@ function flujoZonas_(desde, hasta, zonas) {
     const x = pr[num_(m.PRESTAMO_ID)], z = x && p[txt_(x.ZONA)];
     if (!z || txt_(m.ESTADO) !== 'ACTIVO' || !dentro(m.FECHA)) return;
     const rec = txt_(x.TIPO) === 'RECIBIDO';
-    if (m.TIPO === 'DESEMBOLSO') z[rec ? 'prestamosRecibidos' : 'prestamosDados'] += num_(m.MONTO_USD);
-    else z[rec ? 'prestamosPagados' : 'prestamosCobrados'] += num_(m.MONTO_USD);
+    if (m.TIPO === 'DESEMBOLSO') z[rec ? 'prestamosRecibidos' : 'prestamosDados'] += num_(m.MONTO_USD) * k(m.FECHA);
+    else z[rec ? 'prestamosPagados' : 'prestamosCobrados'] += num_(m.MONTO_USD) * k(m.FECHA);
   });
   Object.keys(p).forEach(function (z) { Object.keys(p[z]).forEach(function (k) { p[z][k] = redondear_(p[z][k]); }); });
   return p;
@@ -378,6 +380,16 @@ function resumenCierreMes(token, periodo) {
     const tope = pr ? num_(pr.MONTO) : 0;
     return { zona: z, categoria: c, real: redondear_(reales[k]), tope: tope, diferencia: tope ? redondear_(tope - reales[k]) : null };
   }).sort(function (a, b) { return a.zona.localeCompare(b.zona) || b.real - a.real; });
+  // E19: el total del mes en Bs a la BCV y en $ a la implícita, cada movimiento con las tasas de su día.
+  const enS = function (s) { return !!r.sedes[txt_(s)]; }, FT = factoresTasa_();
+  const eqM = function (kf) {
+    const t = sumarMetricas_(Object.values(metricasPeriodo_(r.desde, r.hasta, enS, kf)));
+    delete t.notas; delete t.devoluciones; delete t.margen;
+    if (!puede_(ses, 'ver_costos')) ['utilidad', 'costo', 'resultado'].forEach(function (k) { delete t[k]; });
+    if (!puede_(ses, 'gastos_personales')) delete t.PERSONAL;
+    return t;
+  };
+  r.equiv = { bs: eqM(FT.bs), impl: eqM(FT.impl) };
   return r;
 }
 
@@ -413,6 +425,36 @@ function resumenCierreAnual(token, anio) {
 /* ───────────── Estado financiero ───────────── */
 
 /** f {desde, hasta, zona}. Resultados y flujo del período; posición a hoy. */
+/** E19: factores por fecha para convertir $ a Bs a la BCV (bs) y a $ a la implícita (impl = BCV ÷ implícita del día). */
+function factoresTasa_() {
+  const T = historialTasas_();
+  return {
+    bs: function (f) { return T.en(f).bcv || 0; },
+    impl: function (f) { const t = T.en(f); return t.bcv && t.impl ? t.bcv / t.impl : 1; },
+  };
+}
+function resultadosFinancieros_(m, dif) {
+  const r = {
+    ventas: m.ventas, iva: m.iva, ventaNeta: m.ventaSinIva, costo: m.costo, utilidadBruta: m.utilidad, margenBruto: m.margen,
+    gastosOperativos: m.OPERATIVO, perdidas: m.perdidas, utilidadOperativa: redondear_(m.utilidad - m.OPERATIVO - m.perdidas),
+    gastosFinancieros: m.FINANCIERO, retirosSocios: m.PERSONAL, inversiones: m.INVERSION,
+    diferencialGasto: dif.gasto, diferencialIngreso: dif.ingreso,
+  };
+  r.utilidadNeta = redondear_(m.utilidad - m.OPERATIVO - m.perdidas - m.FINANCIERO - dif.gasto + dif.ingreso);
+  r.margenNeto = r.ventaNeta ? redondear_(r.utilidadNeta / r.ventaNeta * 100, 1) : 0;
+  return r;
+}
+function flujoFinanciero_(m, fz, zonas) {
+  const sumaZ = function (k) { return redondear_(zonas.reduce(function (s, z) { return s + num_(fz[z][k]); }, 0)); };
+  const f = {
+    cobrado: m.cobrado, compras: m.compras, pagosProveedores: sumaZ('pagosProveedores'), gastosPagados: sumaZ('gastosPagados'),
+    prestamosRecibidos: sumaZ('prestamosRecibidos'), prestamosPagados: sumaZ('prestamosPagados'),
+    prestamosDados: sumaZ('prestamosDados'), prestamosCobrados: sumaZ('prestamosCobrados'), ventasCredito: m.credito,
+  };
+  f.neto = redondear_(f.cobrado + f.prestamosRecibidos + f.prestamosCobrados - f.pagosProveedores - f.gastosPagados - f.prestamosPagados - f.prestamosDados);
+  return f;
+}
+
 function estadoFinanciero(token, f) {
   const ses = sesion_(token);
   exigir_(ses, 'finanzas');
@@ -428,23 +470,18 @@ function estadoFinanciero(token, f) {
   const pz = posicionZonas_(zonas), fz = flujoZonas_(R.desde, R.hasta, zonas);
   const sumaZ = function (o, k) { return redondear_(zonas.reduce(function (s, z) { return s + num_(o[z][k]); }, 0)); };
   const transito = f.zona ? 0 : num_((pos[ALMACEN_TRANSITO] || {}).inventario);
-  const resultados = {
-    ventas: m.ventas, iva: m.iva, ventaNeta: m.ventaSinIva, costo: m.costo, utilidadBruta: m.utilidad, margenBruto: m.margen,
-    gastosOperativos: m.OPERATIVO, perdidas: m.perdidas, utilidadOperativa: redondear_(m.utilidad - m.OPERATIVO - m.perdidas),
-    gastosFinancieros: m.FINANCIERO, utilidadNeta: redondear_(m.utilidad - m.OPERATIVO - m.perdidas - m.FINANCIERO),
-    retirosSocios: m.PERSONAL, inversiones: m.INVERSION,
-  };
   // E18: diferencial cambiario de los egresos en Bs contra la tasa implícita del día (gasto si se pagó por encima, ingreso si por debajo).
   const dif = diferencialEgresos_(R.desde, R.hasta, enSede, zonas);
-  resultados.diferencialGasto = dif.gasto; resultados.diferencialIngreso = dif.ingreso; resultados.diferencial = dif;
-  resultados.utilidadNeta = redondear_(resultados.utilidadNeta - dif.gasto + dif.ingreso);
-  resultados.margenNeto = resultados.ventaNeta ? redondear_(resultados.utilidadNeta / resultados.ventaNeta * 100, 1) : 0;
-  const flujo = {
-    cobrado: m.cobrado, compras: m.compras, pagosProveedores: sumaZ(fz, 'pagosProveedores'), gastosPagados: sumaZ(fz, 'gastosPagados'),
-    prestamosRecibidos: sumaZ(fz, 'prestamosRecibidos'), prestamosPagados: sumaZ(fz, 'prestamosPagados'),
-    prestamosDados: sumaZ(fz, 'prestamosDados'), prestamosCobrados: sumaZ(fz, 'prestamosCobrados'), ventasCredito: m.credito,
+  const resultados = resultadosFinancieros_(m, dif);
+  resultados.diferencial = dif;
+  const flujo = flujoFinanciero_(m, fz, zonas);
+  // E19: los mismos resultados y flujo en Bs a la BCV y en $ a la implícita, cada movimiento con las tasas de su día.
+  const FT = factoresTasa_(), eqDe = function (kf) {
+    const me = sumarMetricas_(Object.keys(met).length ? Object.values(metricasPeriodo_(R.desde, R.hasta, enSede, kf)) : []);
+    return { resultados: resultadosFinancieros_(me, diferencialEgresos_(R.desde, R.hasta, enSede, zonas, kf)), flujo: flujoFinanciero_(me, flujoZonas_(R.desde, R.hasta, zonas, kf), zonas) };
   };
-  flujo.neto = redondear_(flujo.cobrado + flujo.prestamosRecibidos + flujo.prestamosCobrados - flujo.pagosProveedores - flujo.gastosPagados - flujo.prestamosPagados - flujo.prestamosDados);
+  const hoyT = historialTasas_().en(new Date());
+  const equiv = { bs: eqDe(FT.bs), impl: eqDe(FT.impl), hoy: { bcv: hoyT.bcv || 0, impl: hoyT.impl || 0 } };
   const activos = { inventario: redondear_(sumaPos('inventario') + transito), transito: transito, porCobrarClientes: sumaPos('porCobrar'),
     prestamosDados: sumaZ(pz, 'prestamosDados'), anticiposProveedores: sumaZ(pz, 'proveedoresAFavor') };
   activos.total = redondear_(activos.inventario + activos.porCobrarClientes + activos.prestamosDados + activos.anticiposProveedores);
@@ -459,8 +496,8 @@ function estadoFinanciero(token, f) {
     return { sede: s, ventaNeta: x.ventaSinIva, utilidadBruta: x.utilidad, margen: x.margen, gastosOperativos: x.OPERATIVO, perdidas: x.perdidas, financiero: x.FINANCIERO,
       utilidadNeta: redondear_(x.utilidad - x.OPERATIVO - x.perdidas - x.FINANCIERO), inventario: num_((pos[s] || {}).inventario), porCobrar: num_((pos[s] || {}).porCobrar) };
   });
-  if (!puede_(ses, 'gastos_personales')) delete resultados.retirosSocios;
-  return { desde: R.desde, hasta: R.hasta, zona: f.zona || '', resultados: resultados, flujo: flujo, posicion: posicion, porSede: porSede,
+  if (!puede_(ses, 'gastos_personales')) { delete resultados.retirosSocios; delete equiv.bs.resultados.retirosSocios; delete equiv.impl.resultados.retirosSocios; }
+  return { desde: R.desde, hasta: R.hasta, zona: f.zona || '', resultados: resultados, flujo: flujo, posicion: posicion, porSede: porSede, equiv: equiv,
     empresa: config_('EMPRESA_NOMBRE', 'Repuestos Chinos'), emitido: fechaTxt_(new Date()) };
 }
 
@@ -609,12 +646,13 @@ function diferencialEgreso_(bs, usd, impl) {
   return bs > 0 && usd > 0 && impl > 0 ? bs / impl - usd : 0;
 }
 
-function diferencialEgresos_(desde, hasta, enSede, zonas) {
+function diferencialEgresos_(desde, hasta, enSede, zonas, kf) {
   const T = historialTasas_();
+  kf = kf || function () { return 1; };
   const dentro = function (f) { const d = diaISO_(f); return !!d && d >= desde && d <= hasta; };
   const enZona = function (z) { return zonas.indexOf(txt_(z)) >= 0; };
   const r = { gastos: 0, proveedores: 0, prestamos: 0, gasto: 0, ingreso: 0, n: 0 };
-  const sumar = function (k, d) { if (!d) return; r[k] += d; if (d > 0) r.gasto += d; else r.ingreso -= d; r.n++; };
+  const sumar = function (k, d, fecha) { if (!d) return; d *= kf(fecha); r[k] += d; if (d > 0) r.gasto += d; else r.ingreso -= d; r.n++; };
   const parte = {};
   Repo.filas('GASTOS').forEach(function (g) {
     const nat = txt_(g.NATURALEZA) || 'OPERATIVO';
@@ -625,11 +663,11 @@ function diferencialEgresos_(desde, hasta, enSede, zonas) {
   Repo.filas('GASTOS_PAGOS').forEach(function (p) {
     const k = parte[num_(p.GASTO_ID)];
     if (!k || txt_(p.ESTADO) !== 'ACTIVO' || txt_(p.MONEDA) !== 'BS' || !dentro(p.FECHA)) return;
-    sumar('gastos', k * diferencialEgreso_(num_(p.MONTO_MONEDA), num_(p.MONTO_USD), T.en(p.FECHA).impl));
+    sumar('gastos', k * diferencialEgreso_(num_(p.MONTO_MONEDA), num_(p.MONTO_USD), T.en(p.FECHA).impl), p.FECHA);
   });
   Repo.filas('CXP_ABONOS').forEach(function (a) {
     if (txt_(a.TIPO) !== 'PAGO' || txt_(a.ESTADO) === 'ANULADO' || txt_(a.MONEDA) !== 'BS' || !enZona(a.ZONA) || !dentro(a.FECHA)) return;
-    sumar('proveedores', diferencialEgreso_(num_(a.MONTO_MONEDA), num_(a.MONTO_USD), T.en(a.FECHA).impl));
+    sumar('proveedores', diferencialEgreso_(num_(a.MONTO_MONEDA), num_(a.MONTO_USD), T.en(a.FECHA).impl), a.FECHA);
   });
   const prest = {};
   Repo.filas('PRESTAMOS').forEach(function (p) { if (txt_(p.TIPO) === 'RECIBIDO' && enZona(p.ZONA)) prest[num_(p.ID)] = true; });
@@ -637,7 +675,7 @@ function diferencialEgresos_(desde, hasta, enSede, zonas) {
     if (!prest[num_(m.PRESTAMO_ID)] || txt_(m.TIPO) !== 'PAGO' || txt_(m.ESTADO) === 'ANULADO' || txt_(m.MONEDA) !== 'BS' || !dentro(m.FECHA)) return;
     const usd = num_(m.MONTO_USD), cap = num_(m.CAPITAL_USD);
     if (!(usd > 0) || !(cap > 0)) return;
-    sumar('prestamos', diferencialEgreso_(num_(m.MONTO_MONEDA) * cap / usd, cap, T.en(m.FECHA).impl));
+    sumar('prestamos', diferencialEgreso_(num_(m.MONTO_MONEDA) * cap / usd, cap, T.en(m.FECHA).impl), m.FECHA);
   });
   ['gastos', 'proveedores', 'prestamos', 'gasto', 'ingreso'].forEach(function (k) { r[k] = redondear_(r[k]); });
   r.neto = redondear_(r.gasto - r.ingreso);

@@ -205,12 +205,13 @@ function dialogoEditarGasto(g, alTerminar) {
 /** Tabla de gastos compartida por el listado y por pagar. */
 function tablaGastos(r, recargar, conPagar) {
   if (!r.filas.length) return vacio('No hay gastos con ese filtro.', 'buscar');
-  return `<div class="tabla-cont"><table><thead><tr><th>Fecha</th><th>N.º</th><th>Categoría · cuenta</th><th>Descripción</th><th>Tiendas</th><th class="num">Monto $</th>
+  return `<div class="tabla-cont"><table><thead><tr><th>Fecha</th><th>N.º</th><th>Categoría · cuenta</th><th>Descripción</th><th>Tiendas</th><th class="num">Monto $</th><th class="num" title="Con la BCV del día del gasto">Bs a BCV</th><th class="num" title="Esos Bs a la tasa implícita del día del gasto">$ a implícita</th>
     <th class="num">Saldo $</th><th>${conPagar ? 'Vence' : 'Estado'}</th><th></th></tr></thead><tbody>
     ${r.filas.map(g => `<tr class="${g.estado === 'ANULADO' ? 'anulado' : ''}"><td>${esc(g.fecha)}</td><td class="mono">${esc(g.numero)}${ORIGEN_GASTO[g.origen] ? `<div class="det">${ORIGEN_GASTO[g.origen]}</div>` : ''}</td>
       <td>${esc(g.categoria)}<div class="det">${esc(g.cuenta)} · ${esc(NAT_TXT[g.naturaleza] || '')}</div></td>
       <td>${esc(g.descripcion)}${g.beneficiario ? `<div class="det">${esc(g.beneficiario)}</div>` : ''}</td><td class="det">${esc(g.reparto)}</td>
       <td class="num"><b>${usd(g.parte)}</b>${g.parte !== g.monto ? `<div class="det">de ${usd(g.monto)}</div>` : ''}${g.moneda === 'BS' ? `<div class="det">${bs(g.montoMoneda)}</div>` : ''}</td>
+      <td class="num det">${g.bsBcv !== undefined ? bs(g.bsBcv) : ''}</td><td class="num det">${g.usdImpl !== undefined ? usd(g.usdImpl) : ''}</td>
       <td class="num ${g.saldo > 0.009 ? 'rojo' : ''}">${g.saldo > 0.009 ? usd(g.saldo) : ''}</td>
       <td>${conPagar ? `${esc(g.vence)}${g.diasParaVencer !== null ? `<div class="det ${g.diasParaVencer < 0 ? 'error' : ''}">${g.diasParaVencer < 0 ? `hace ${-g.diasParaVencer} d` : `en ${g.diasParaVencer} d`}</div>` : ''}` : estGasto(g)}</td>
       <td style="white-space:nowrap">${conPagar && g.estado === 'PENDIENTE' ? `<button class="btn chico verde" data-pgg="${g.id}">Pagar</button>` : ''}<button class="btn chico" data-vg="${g.id}">Ver</button></td></tr>`).join('')}</tbody></table></div>
@@ -240,7 +241,7 @@ function gsListado(recargar) {
     Object.assign(f, { desde: $('#gfD').value, hasta: $('#gfH').value, sede: $('#gfS').value, naturaleza: $('#gfN').value, categoria: $('#gfC').value, estado: $('#gfE').value, texto: $('#gfX').value, anulados: $('#gfA').checked });
     try { r = await conCarga(call('listarGastos', Object.assign({ zona: S.gsZona, limite: 500 }, f))); } catch (e) { return fallo(e); }
     const t = r.totales;
-    $('#gfRes').innerHTML = `<div class="kpis"><div class="kpi"><div class="t">Total de gastos ${ico('cartera')}</div><b>$ ${usd(t.monto)}</b><div class="var">${r.total} gastos${f.sede ? ' · parte de ' + esc(f.sede) : ''}</div></div>
+    $('#gfRes').innerHTML = `<div class="kpis"><div class="kpi"><div class="t">Total de gastos ${ico('cartera')}</div><b>$ ${usd(t.monto)}</b><div class="var">${r.total} gastos${f.sede ? ' · parte de ' + esc(f.sede) : ''}</div><div class="var">${bs(t.bsBcv)} a BCV · $ ${usd(t.usdImpl)} a implícita</div></div>
         ${Object.entries(t.porNaturaleza).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k, m]) => `<div class="kpi"><div class="t">${esc(NAT_TXT[k] || k)}</div><b>$ ${usd(m)}</b></div>`).join('')}
         <div class="kpi ${t.saldo > 0.01 ? 'ambar' : ''}"><div class="t">Por pagar ${ico('calendario')}</div><b>$ ${usd(t.saldo)}</b>${t.vencido ? `<div class="var error">vencido $ ${usd(t.vencido)}</div>` : ''}</div></div>
       ${tablaGastos(r, recargar)}`;
@@ -248,17 +249,17 @@ function gsListado(recargar) {
   };
   $('#gfIr').onclick = cargar;
   $('#gfX').onkeydown = e => { if (e.key === 'Enter') cargar(); };
-  $('#gfCsv').onclick = () => r && csvDescargar(`gastos-${S.gsZona || 'todas'}-${hoyISO()}`, [['Fecha', 'Numero', 'Zona', 'Categoria', 'Cuenta', 'Naturaleza', 'Descripcion', 'Beneficiario', 'Documento', 'Reparto', 'Moneda', 'Monto moneda', 'Tasa', 'Monto $', 'Parte $', 'Pagado $', 'Saldo $', 'Vence', 'Estado', 'Origen']]
+  $('#gfCsv').onclick = () => r && csvDescargar(`gastos-${S.gsZona || 'todas'}-${hoyISO()}`, [['Fecha', 'Numero', 'Zona', 'Categoria', 'Cuenta', 'Naturaleza', 'Descripcion', 'Beneficiario', 'Documento', 'Reparto', 'Moneda', 'Monto moneda', 'Tasa', 'Monto $', 'Parte $', 'Bs a BCV', '$ a implicita', 'Pagado $', 'Saldo $', 'Vence', 'Estado', 'Origen']]
     .concat(r.filas.map(g => [g.fecha, g.numero, g.zona, g.categoria, g.cuenta, NAT_TXT[g.naturaleza] || g.naturaleza, g.descripcion, g.beneficiario, g.documento, g.reparto, g.moneda, numCsv(g.montoMoneda), g.tasa ? numCsv(g.tasa) : '',
-      numCsv(g.monto), numCsv(g.parte), numCsv(g.pagado), numCsv(g.saldo), g.vence, EST_GASTO[g.estado] || g.estado, ORIGEN_GASTO[g.origen] || ''])));
+      numCsv(g.monto), numCsv(g.parte), numCsv(g.bsBcv || 0), numCsv(g.usdImpl || 0), numCsv(g.pagado), numCsv(g.saldo), g.vence, EST_GASTO[g.estado] || g.estado, ORIGEN_GASTO[g.origen] || ''])));
   $('#gfPrn').onclick = () => {
     if (!r) return;
     const t = r.totales;
     vistaImpresion('Relación de gastos', `${nombreZonaG(S.gsZona)} · ${fISO(f.desde) || 'inicio'} al ${fISO(f.hasta) || 'hoy'}`, `<!doctype html><html><head><meta charset="utf-8"><style>${ESTILO_DOC}</style></head><body>
       <div class="cab"><div><h1>Relación de gastos</h1><div>${esc(nombreZonaG(S.gsZona))}${f.sede ? ' · ' + esc(f.sede) : ''}</div></div><div style="text-align:right">${esc(fISO(f.desde) || 'inicio')} al ${esc(fISO(f.hasta) || 'hoy')}<br>Emitido ${esc(new Date().toLocaleString('es-VE'))}</div></div>
-      <table><thead><tr><th>Fecha</th><th>N.º</th><th>Categoría · cuenta</th><th>Descripción</th><th>Tiendas</th><th class="n">Monto $</th><th class="n">Saldo $</th></tr></thead><tbody>
-      ${r.filas.filter(g => g.estado !== 'ANULADO').map(g => `<tr><td>${esc(g.fecha)}</td><td>${esc(g.numero)}</td><td>${esc(g.categoria)} · ${esc(g.cuenta)}</td><td>${esc(g.descripcion)}</td><td>${esc(g.reparto)}</td><td class="n">${usd(g.parte)}</td><td class="n">${g.saldo > 0.009 ? usd(g.saldo) : ''}</td></tr>`).join('')}</tbody></table>
-      <table class="tot">${Object.entries(t.porNaturaleza).map(([k, m]) => `<tr><td>${esc(NAT_TXT[k] || k)}</td><td class="n">$ ${usd(m)}</td></tr>`).join('')}<tr class="g2"><td>Total</td><td class="n">$ ${usd(t.monto)}</td></tr><tr><td>Por pagar</td><td class="n">$ ${usd(t.saldo)}</td></tr></table>
+      <table><thead><tr><th>Fecha</th><th>N.º</th><th>Categoría · cuenta</th><th>Descripción</th><th>Tiendas</th><th class="n">Monto $</th><th class="n">Bs a BCV</th><th class="n">$ a implícita</th><th class="n">Saldo $</th></tr></thead><tbody>
+      ${r.filas.filter(g => g.estado !== 'ANULADO').map(g => `<tr><td>${esc(g.fecha)}</td><td>${esc(g.numero)}</td><td>${esc(g.categoria)} · ${esc(g.cuenta)}</td><td>${esc(g.descripcion)}</td><td>${esc(g.reparto)}</td><td class="n">${usd(g.parte)}</td><td class="n">${usd(g.bsBcv || 0)}</td><td class="n">${usd(g.usdImpl || 0)}</td><td class="n">${g.saldo > 0.009 ? usd(g.saldo) : ''}</td></tr>`).join('')}</tbody></table>
+      <table class="tot">${Object.entries(t.porNaturaleza).map(([k, m]) => `<tr><td>${esc(NAT_TXT[k] || k)}</td><td class="n">$ ${usd(m)}</td></tr>`).join('')}<tr class="g2"><td>Total</td><td class="n">$ ${usd(t.monto)}</td></tr><tr><td>Total en Bs a BCV</td><td class="n">${bs(t.bsBcv)}</td></tr><tr><td>Total en $ a implícita</td><td class="n">$ ${usd(t.usdImpl)}</td></tr><tr><td>Por pagar</td><td class="n">$ ${usd(t.saldo)}</td></tr></table>
       </body></html>`);
   };
   cargar();
@@ -628,18 +629,19 @@ async function vCxpTotal(v) {
   try { r = await conCarga(call('cuentasPorPagarConsolidado', { zona: S.ctZona || '' })); } catch (e) { return fallo(e); }
   const T = r.totales;
   const nombreZonaG = c => (r.zonas.find(z => z.codigo === c) || { nombre: c }).nombre;
-  const col = x => `<td class="num"><b>${usd(x.total)}</b></td><td class="num ${x.vencido > 0.009 ? 'rojo' : ''}">${x.vencido > 0.009 ? usd(x.vencido) : ''}</td><td class="num">${x.d7 > 0.009 ? usd(x.d7) : ''}</td>
+  // E19: lo que se debe hoy, en Bs a la BCV de hoy y esos Bs a la implícita de hoy.
+  const col = x => `<td class="num"><b>${usd(x.total)}</b></td><td class="num det">${tasa() ? usd(x.total * tasa()) : ''}</td><td class="num det">${tasa() && tasaImpl() ? usd(x.total * tasa() / tasaImpl()) : ''}</td><td class="num ${x.vencido > 0.009 ? 'rojo' : ''}">${x.vencido > 0.009 ? usd(x.vencido) : ''}</td><td class="num">${x.d7 > 0.009 ? usd(x.d7) : ''}</td>
     <td class="num">${x.d30 > 0.009 ? usd(x.d30) : ''}</td><td class="num">${x.mas30 > 0.009 ? usd(x.mas30) : ''}</td><td class="num">${x.sinFecha > 0.009 ? usd(x.sinFecha) : ''}</td>`;
-  const cab = '<th class="num">Total $</th><th class="num">Vencido</th><th class="num">0–7 días</th><th class="num">8–30 días</th><th class="num">+30 días</th><th class="num">Sin fecha</th>';
+  const cab = '<th class="num">Total $</th><th class="num" title="Con la BCV de hoy">Bs a BCV</th><th class="num" title="Esos Bs a la implícita de hoy">$ a implícita</th><th class="num">Vencido</th><th class="num">0–7 días</th><th class="num">8–30 días</th><th class="num">+30 días</th><th class="num">Sin fecha</th>';
   const cuerpo = (imp) => `<table${imp ? '' : ' class="tabla-cxp"'}><thead><tr><th>Concepto</th><th>Zona</th>${cab}</tr></thead><tbody>
     ${r.secciones.map(s => `<tr class="fila-grupo"><td colspan="2"><b>${esc(s.titulo)}</b></td>${col(s.totales)}</tr>
       ${s.filas.map(x => `<tr><td>${esc(x.nombre)}${x.aFavor ? `<div class="det">a favor $ ${usd(x.aFavor)}</div>` : ''}${x.proximo ? `<div class="det">próximo ${esc(x.proximo)}</div>` : ''}${x.capital !== undefined ? `<div class="det">capital ${usd(x.capital)} · interés ${usd(x.interes)}</div>` : ''}</td>
-        <td class="det">${esc(nombreZonaG(x.zona) || x.zona)}</td>${col(x)}</tr>`).join('') || '<tr><td colspan="8" class="det">Nada pendiente.</td></tr>'}`).join('')}
+        <td class="det">${esc(nombreZonaG(x.zona) || x.zona)}</td>${col(x)}</tr>`).join('') || '<tr><td colspan="10" class="det">Nada pendiente.</td></tr>'}`).join('')}
     <tr class="fila-grupo"><td colspan="2"><b>TOTAL</b></td>${col(T)}</tr></tbody></table>`;
   v.innerHTML = `<div class="cabecera"><div><h2>Resumen de cuentas por pagar</h2><small>Todo lo que la empresa debe hoy: proveedores, préstamos, cuentas entre tiendas y gastos por pagar, por antigüedad.</small></div><div class="espacio"></div>
       <div class="segmento" id="ctZ"><button data-z="" class="${!S.ctZona ? 'activo' : ''}">Todas</button>${r.zonas.map(z => `<button data-z="${esc(z.codigo)}" class="${z.codigo === S.ctZona ? 'activo' : ''}">${esc(z.nombre)}</button>`).join('')}</div>
       <button class="btn" id="ctPrn">${ico('imprimir')} Imprimir</button></div>
-    <div class="kpis"><div class="kpi"><div class="t">Total por pagar ${ico('cartera')}</div><b>$ ${usd(T.total)}</b></div><div class="kpi ${T.vencido > 0.009 ? 'rojo' : ''}"><div class="t">Vencido ${ico('alerta')}</div><b>$ ${usd(T.vencido)}</b></div>
+    <div class="kpis"><div class="kpi"><div class="t">Total por pagar ${ico('cartera')}</div><b>$ ${usd(T.total)}</b>${tasa() ? `<div class="var">${bs(T.total * tasa())} a BCV${tasaImpl() ? ' · $ ' + usd(T.total * tasa() / tasaImpl()) + ' a implícita' : ''} (tasas de hoy)</div>` : ''}</div><div class="kpi ${T.vencido > 0.009 ? 'rojo' : ''}"><div class="t">Vencido ${ico('alerta')}</div><b>$ ${usd(T.vencido)}</b></div>
       <div class="kpi ambar"><div class="t">Próximos 7 días</div><b>$ ${usd(T.d7)}</b></div>${r.secciones.map(s => `<div class="kpi"><div class="t">${esc(s.titulo)}</div><b>$ ${usd(s.totales.total)}</b></div>`).join('')}</div>
     <div class="tabla-cont">${cuerpo()}</div>`;
   $$('#ctZ button').forEach(b => b.onclick = () => { S.ctZona = b.dataset.z; vCxpTotal(v); });

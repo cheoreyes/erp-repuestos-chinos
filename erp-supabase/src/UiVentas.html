@@ -1188,6 +1188,7 @@ function waNota(n) {
 }
 function docNota(n, reimpresion) {
   const venta = n.tipo === 'VENTA';
+  const docImp = n.tipo === 'PRESUPUESTO' ? 'PRESUPUESTO' : n.tipo === 'ESPERA' ? 'ESPERA' : 'NOTA';
   // v3.5: la nota impresa (venta, presupuesto, espera) muestra solo la descripción y el precio en $ y en Bs: sin códigos, proveedor
   // ni aplicaciones. Las ventas usan su precio cobrado; presupuestos y esperas, el precio por defecto (Configuración).
   const legado = venta && !n.tipoPrecio; // notas de la versión 2 (precio proporcional)
@@ -1209,7 +1210,7 @@ function docNota(n, reimpresion) {
         ${n.saldo ? `<tr><td><b>Saldo a crédito</b> (vence ${esc(n.vence)})</td><td class="n"><b>$ ${usd(n.saldo)}</b></td></tr>` : ''}` : '';
   const dlv = venta && n.deliveryPaga === 'CLIENTE' && n.delivery ? `<tr><td>Delivery</td><td class="n">$ ${usd(n.delivery)}</td></tr><tr class="g2"><td>Total a pagar con delivery</td><td class="n">$ ${usd(n.total + n.delivery)}</td></tr>` : '';
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(n.numero)}</title><style>${ESTILO_DOC}</style></head><body>
-    <div class="cab"><div><h1>${esc(n.empresa)}</h1><div>${esc(n.sedeRazon || n.sedeNombre)}${n.sedeRif ? ' · RIF ' + esc(n.sedeRif) : ''}</div><div>${esc(n.sedeDireccion)}</div></div>
+    <div class="cab">${membreteDoc(n.sede, docImp, `<div><h1>${esc(n.empresa)}</h1><div>${esc(n.sedeRazon || n.sedeNombre)}${n.sedeRif ? ' · RIF ' + esc(n.sedeRif) : ''}</div><div>${esc(n.sedeDireccion)}</div></div>`)}
       <div style="text-align:right">${venta ? `<h1>${esc(n.numero)}</h1>` : `<h1>${esc(TITULO_NOTA[n.tipo])}</h1><div style="font-size:16px"><b>${esc(n.numero)}</b></div>`}<div>${esc(n.fecha)}</div>${n.factura ? `<div>Factura <b>${esc(n.factura)}</b> · control ${esc(n.control)}</div>` : ''}<span class="est">${esc(ESTADO_NOTA[n.estado] || n.estado)}</span>${n.traza === 'MODIFICADO' ? ' <span class="est">MODIFICADO</span>' : ''}${reimpresion ? '<div style="margin-top:4px;font-weight:bold;letter-spacing:.1em">REIMPRESIÓN</div>' : ''}</div></div>
     <div class="g"><div><b>Cliente:</b> ${esc(n.clienteNombre)} ${esc(n.clienteDoc)}</div>${n.vehiculo ? `<div><b>Vehículo:</b> ${esc(n.vehiculo)}</div>` : ''}
       <div><b>Vendedor:</b> ${esc(n.vendedor)}</div><div><b>Tasa:</b> Bs ${usd(tcN)}</div></div>
@@ -1219,7 +1220,7 @@ function docNota(n, reimpresion) {
         <tr class="g2"><td>Total</td><td class="n">$ ${usd(totN)}</td></tr><tr><td>Total en bolívares</td><td class="n">Bs ${usd(totN * tcN)}</td></tr>${venta ? dlv + resto : ''}</table>
     ${n.observacion ? `<p><b>Observación:</b> ${esc(n.observacion)}</p>` : ''}
     ${venta && n.deliveryPaga === 'DIRECTO' && n.delivery ? `<p><b>Delivery pagado por el cliente al motorizado:</b> $ ${usd(n.delivery)}</p>` : ''}
-    <div class="pie">${n.preliminar ? 'VISTA PREVIA · todavía no se ha registrado: no es una nota de venta.' : n.tipo === 'PRESUPUESTO' ? 'Presupuesto sin compromiso de existencia. Los precios pueden cambiar.' : n.tipo === 'ESPERA' ? `Pedido apartado hasta ${esc(n.reservaHasta)}.` : 'NO SE ACEPTAN DEVOLUCIONES DESPUÉS DE 48 HORAS EN PIEZAS ELÉCTRICAS. LA PÉRDIDA DE ESTE RECIBO ANULA LA GARANTÍA.'}</div>
+    ${n.preliminar ? '<div class="pie">VISTA PREVIA · todavía no se ha registrado: no es una nota de venta.</div>' : pieDoc(n.sede, docImp, n.tipo === 'ESPERA' ? `Pedido apartado hasta ${esc(n.reservaHasta)}.` : '')}
   </body></html>`;
 }
 
@@ -1291,14 +1292,14 @@ async function estadoCuentaClienteDlg(clienteId) {
   try { r = await conCarga(call('estadoCuentaCliente', clienteId)); } catch (e) { return fallo(e); }
   const neto = Math.max(0, r.total - r.saldoFavor);
   const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Estado de cuenta ${esc(r.cliente.nombre)}</title><style>${ESTILO_DOC}</style></head><body>
-    <div class="cab"><div><h1>${esc(r.empresa)}</h1><div>Estado de cuenta del cliente</div></div><div style="text-align:right"><div>${esc(r.fecha)}</div></div></div>
+    <div class="cab">${membreteDoc(S.sede, 'EDO_CLIENTE', `<div><h1>${esc(r.empresa)}</h1><div>Estado de cuenta del cliente</div></div>`, '<div>Estado de cuenta del cliente</div>')}<div style="text-align:right"><div>${esc(r.fecha)}</div></div></div>
     <div class="g"><div><b>Cliente:</b> ${esc(r.cliente.nombre)}</div><div><b>Documento:</b> ${esc(r.cliente.documento)}</div></div>
     <table><thead><tr><th>Nota</th><th class="solo-carta">Tienda</th><th>Fecha</th><th>Vence</th><th class="n">Total $</th><th class="n">Saldo $</th></tr></thead><tbody>
       ${r.notas.map(n => `<tr><td>${esc(n.numero)}${n.factura ? `<br><small>Factura ${esc(n.factura)}</small>` : ''}</td><td class="solo-carta">${esc(n.sede)}</td><td>${esc(n.fecha.slice(0, 10))}</td>
         <td>${esc(n.vence || '—')}${n.diasVencida > 0 ? `<br><small>${n.diasVencida} días vencida</small>` : ''}</td><td class="n">${usd(n.neto || n.total)}</td><td class="n"><b>${usd(n.saldo)}</b></td></tr>`).join('') || '<tr><td colspan="6">No tiene notas pendientes.</td></tr>'}</tbody></table>
     <table class="tot"><tr><td>Total pendiente</td><td class="n">$ ${usd(r.total)}</td></tr>${r.vencido > 0.009 ? `<tr><td>Vencido</td><td class="n">$ ${usd(r.vencido)}</td></tr>` : ''}
       ${r.saldoFavor > 0.009 ? `<tr><td>Saldo a favor</td><td class="n">− $ ${usd(r.saldoFavor)}</td></tr>` : ''}<tr class="g2"><td>A pagar</td><td class="n">$ ${usd(neto)}</td></tr></table>
-    <div class="pie">Los montos están en dólares. Un pago en bolívares se toma a la tasa del día del pago.</div></body></html>`;
+    ${pieDoc(S.sede, 'EDO_CLIENTE')}</body></html>`;
   vistaImpresion('Estado de cuenta', r.cliente.nombre, doc, { ticket: true, wa: { tipo: 'Estado de cuenta', documento: r.cliente.nombre, clienteId: r.cliente.id,
     mensaje: `Hola ${r.cliente.nombre}. Le enviamos su estado de cuenta con ${r.empresa}: ${r.notas.length} ${r.notas.length === 1 ? 'nota pendiente' : 'notas pendientes'} por $ ${usd(neto)}${r.vencido > 0.009 ? `, de los cuales $ ${usd(r.vencido)} están vencidos` : ''}. Quedamos atentos.` } });
 }

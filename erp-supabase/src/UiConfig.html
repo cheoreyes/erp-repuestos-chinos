@@ -93,10 +93,10 @@ async function vConfig(v, tab) {
   try { c = await conCarga(call('getConfiguracion')); } catch (e) { return fallo(e); }
   S.cfg = c;
   v.innerHTML = `<div class="cabecera"><div><h2>Configuración</h2><small>Usuarios, roles, tiendas y parámetros se cambian aquí, sin programar</small></div></div>
-    <div class="tabs">${[['usuarios', 'Usuarios'], ['roles', 'Roles y permisos'], ['sedes', 'Tiendas'], ['bancos', 'Cuentas y puntos de venta'], ['parametros', 'Parámetros']].concat(esAdmin() ? [['arranque', 'Arranque 2027']] : [])
+    <div class="tabs">${[['usuarios', 'Usuarios'], ['roles', 'Roles y permisos'], ['sedes', 'Tiendas'], ['impresion', 'Impresión'], ['bancos', 'Cuentas y puntos de venta'], ['parametros', 'Parámetros']].concat(esAdmin() ? [['arranque', 'Arranque 2027']] : [])
       .map(t => `<button data-t="${t[0]}" class="${tab === t[0] ? 'activo' : ''}">${t[1]}</button>`).join('')}</div><div id="cfCont"></div>`;
   $$('.tabs button', v).forEach(b => b.onclick = () => vConfig(v, b.dataset.t));
-  ({ usuarios: cfUsuarios, roles: cfRoles, sedes: cfSedes, bancos: cfBancos, parametros: cfParametros, arranque: cfArranque })[tab]();
+  ({ usuarios: cfUsuarios, roles: cfRoles, sedes: cfSedes, impresion: cfImpresion, bancos: cfBancos, parametros: cfParametros, arranque: cfArranque })[tab]();
 }
 function cfUsuarios() {
   const c = S.cfg;
@@ -174,6 +174,47 @@ function cfSedes() {
     const d = Object.fromEntries(new FormData(f).entries()); d.activa = d.activa === 'true';
     try { await conCarga(call('guardarSede', d)); aviso('Tienda guardada.', 'ok'); S.ini = await call('refrescarInicial'); await refrescarExistencias(); vConfig($('#vista'), 'sedes'); } catch (err) { fallo(err); }
   }));
+}
+/* E19: membrete, pie de página y logo por tienda y documento. */
+function cfImpresion() {
+  const c = S.cfg, sedes = c.sedes.filter(s => s.codigo !== 'TRANSITO' && s.activa !== false);
+  S.impSede = sedes.some(s => s.codigo === S.impSede) ? S.impSede : (sedes.find(s => s.codigo === S.sede) || sedes[0] || {}).codigo;
+  const sd = sedes.find(s => s.codigo === S.impSede) || {}, im = impSede(S.impSede), docs = im.docs || {};
+  const auto = [S.ini.empresa || 'Repuestos Chinos', [sd.razon || sd.nombre, sd.rif ? 'RIF ' + sd.rif : ''].filter(Boolean).join(' · '), sd.direccion].filter(Boolean).join('\n');
+  $('#cfCont').innerHTML = `<div class="panel fila-form"><label style="flex:0 0 260px">Tienda<select id="imSede">${sedes.map(s => `<option value="${esc(s.codigo)}" ${s.codigo === S.impSede ? 'selected' : ''}>${esc(s.codigo)} · ${esc(s.nombre)}</option>`).join('')}</select></label>
+      <p class="det" style="flex:1">El membrete y el logo salen en la cabecera de los documentos que recibe un cliente o un proveedor. El pie de página reemplaza el texto de siempre de cada documento; los avisos automáticos (vista previa, apartado hasta…) salen igual.</p></div>
+    <div class="panel"><h3>Logo y membrete de la tienda</h3>
+      <div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap;margin-top:8px">
+        <div style="flex:0 0 200px;text-align:center">${im.logo ? `<img src="${esc(im.logo)}" alt="Logo" style="max-width:190px;max-height:110px;object-fit:contain;border:1px solid var(--borde);border-radius:8px;padding:6px">` : '<div class="det" style="border:1px dashed var(--borde);border-radius:8px;padding:28px 8px">Sin logo</div>'}
+          <div style="display:flex;gap:6px;justify-content:center;margin-top:8px"><label class="btn chico">${im.logo ? 'Cambiar' : 'Subir logo'}<input type="file" id="imLogo" accept="image/png,image/jpeg" style="display:none"></label>${im.logo ? '<button class="btn chico" id="imLogoX">Quitar</button>' : ''}</div>
+          <div class="det" style="margin-top:4px">PNG o JPG, hasta 1 MB</div></div>
+        <form id="imTienda" style="flex:1;min-width:280px"><label>Membrete (una línea por renglón; la primera sale en grande)<textarea name="membrete" rows="4" placeholder="${esc(auto)}">${esc(im.membrete || '')}</textarea></label>
+          <p class="det">Vacío = el de siempre (el que se ve en gris), tomado de la pestaña Tiendas.</p>
+          <div style="text-align:right"><button class="btn primario">Guardar membrete</button></div></form></div></div>
+    <div class="panel"><h3>Por documento</h3><p class="det">Membrete propio solo si ese documento debe salir distinto; vacío = el de la tienda. El pie de página arranca con el texto de siempre.</p>
+      ${DOCS_IMPRESION.map(([k, t]) => { const d = docs[k] || {}; return `<form class="imDoc" data-doc="${k}" style="border-top:1px solid var(--borde);padding:10px 0;display:grid;grid-template-columns:200px 1fr 1fr auto;gap:10px;align-items:start">
+        <b style="padding-top:22px">${esc(t)}</b>
+        <label>Membrete propio (opcional)<textarea name="membrete" rows="3" placeholder="El de la tienda">${esc(d.membrete || '')}</textarea></label>
+        <label>Pie de página<textarea name="pie" rows="3" placeholder="Sin pie">${esc(d.pie || pieBase(k))}</textarea></label>
+        <button class="btn" style="margin-top:20px">Guardar</button></form>`; }).join('')}</div>`;
+  const listo = async (p, msj) => { try { S.ini.impresion = await conCarga(p); aviso(msj, 'ok'); cfImpresion(); } catch (e) { fallo(e); } };
+  $('#imSede').onchange = () => { S.impSede = $('#imSede').value; cfImpresion(); };
+  $('#imTienda').onsubmit = e => { e.preventDefault(); listo(call('guardarImpresion', { sede: S.impSede, doc: '', membrete: e.target.membrete.value }), 'Membrete de la tienda guardado.'); };
+  $$('.imDoc').forEach(f => f.onsubmit = e => {
+    e.preventDefault();
+    const pie = f.pie.value.trim() === pieBase(f.dataset.doc) ? '' : f.pie.value;
+    listo(call('guardarImpresion', { sede: S.impSede, doc: f.dataset.doc, membrete: f.membrete.value, pie }), 'Guardado.');
+  });
+  $('#imLogo').onchange = () => {
+    const a = $('#imLogo').files[0];
+    if (!a) return;
+    if (!/^image\/(png|jpeg)$/.test(a.type)) return aviso('El logo debe ser PNG o JPG.', 'error');
+    if (a.size > 1024 * 1024) return aviso('El logo pesa más de 1 MB. Redúcelo e intenta de nuevo.', 'error');
+    const r = new FileReader();
+    r.onload = () => listo(call('subirLogoSede', S.impSede, String(r.result), a.type), 'Logo guardado.');
+    r.readAsDataURL(a);
+  };
+  if ($('#imLogoX')) $('#imLogoX').onclick = () => { if (confirm('¿Quitar el logo de esta tienda?')) listo(call('borrarLogoSede', S.impSede), 'Logo quitado.'); };
 }
 function cfBancos() {
   const c = S.cfg;

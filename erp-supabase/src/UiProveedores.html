@@ -268,7 +268,7 @@ async function comprobantePagoDlg(id) {
   try { o = await conCarga(call('comprobantePagoProveedor', id)); } catch (e) { return fallo(e); }
   const bsTxt = o.moneda === 'BS' ? `Bs ${usd(o.montoMoneda)} a tasa ${usd(o.tasa, 2)}` : '';
   const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Comprobante ${esc(o.numero)}</title><style>${ESTILO_DOC}</style></head><body>
-    <div class="cab"><div><h1>${esc(o.empresa)}</h1><div>Comprobante de pago a proveedor · ${esc(o.zonaNombre)}</div></div>
+    <div class="cab">${membreteDoc(sedeDeZonaImp(o.zona), 'PAGO_PROV', `<div><h1>${esc(o.empresa)}</h1><div>Comprobante de pago a proveedor · ${esc(o.zonaNombre)}</div></div>`, `<div>Comprobante de pago a proveedor · ${esc(o.zonaNombre)}</div>`)}
       <div style="text-align:right"><h1>${esc(o.numero)}</h1><div>${esc(o.fecha)}</div>${o.estado === 'ANULADO' ? '<div class="est">ANULADO</div>' : ''}</div></div>
     <div class="g"><div><b>Proveedor:</b> ${esc(o.razon || o.proveedor)}</div><div><b>RIF:</b> ${esc(o.rif || '—')}</div>
       <div><b>Forma de pago:</b> ${esc(TIPO_MOV_TXT[o.tipo] || o.tipo)} · ${esc(o.cuenta || '—')}</div><div><b>Referencia:</b> ${esc(o.referencia || '—')}</div>
@@ -277,7 +277,7 @@ async function comprobantePagoDlg(id) {
       ${o.aplicaciones.map(a => `<tr><td>${esc(TIPO_MOV_TXT[a.tipo] || a.tipo)} ${esc(a.documento)}</td><td>${esc(a.fecha)}</td><td class="n">${usd(a.monto)}</td></tr>`).join('') || '<tr><td colspan="3">Sin documentos aplicados: queda a favor.</td></tr>'}</tbody></table>
     <table class="tot"><tr class="g2"><td>Total pagado</td><td class="n">$ ${usd(o.monto)}${bsTxt ? `<br><small>${esc(bsTxt)}</small>` : ''}</td></tr>
       ${o.sinAplicar > 0.009 ? `<tr><td>Queda a favor</td><td class="n">$ ${usd(o.sinAplicar)}</td></tr>` : ''}</table>
-    <div class="f"><div>Entregado por</div><div>Recibido por</div></div></body></html>`;
+    <div class="f"><div>Entregado por</div><div>Recibido por</div></div>${pieDoc(sedeDeZonaImp(o.zona), 'PAGO_PROV')}</body></html>`;
   vistaImpresion('Comprobante ' + o.numero, o.proveedor, doc, { ticket: true, wa: { tipo: 'Comprobante de pago', documento: o.numero, proveedor: o.proveedor,
     mensaje: `Buen día. Le enviamos el comprobante de pago ${o.numero} de ${o.empresa} por $ ${usd(o.monto)}${bsTxt ? ' (' + bsTxt + ')' : ''}${o.referencia ? ', referencia ' + o.referencia : ''}.` } });
 }
@@ -349,7 +349,7 @@ async function estadoCuentaDlg(zona, proveedor, desde, hasta) {
     .concat(r.lineas.map(o => [o.fecha, TIPO_MOV_TXT[o.tipo] || o.tipo, o.numero || '', o.documento, o.cuenta || '', o.cargo ? numCsv(o.cargo) : '', o.abono ? numCsv(o.abono) : '', numCsv(o.saldoCorrido)])));
   $('#ecPrn').onclick = () => {
     const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Estado de cuenta ${esc(r.proveedor)}</title><style>${ESTILO_DOC}</style></head><body>
-      <div class="cab"><div><h1>${esc(r.empresa)}</h1><div>Estado de cuenta de proveedor · ${esc(r.zonaNombre)} (${esc(r.sedes.join(' + '))})</div></div><div style="text-align:right"><h1>${esc(r.proveedor)}</h1>${r.razon ? `<div>${esc(r.razon)}</div>` : ''}${r.rif ? `<div>RIF ${esc(r.rif)}</div>` : ''}</div></div>
+      <div class="cab">${membreteDoc(r.sedes.includes(S.sede) ? S.sede : r.sedes[0], 'EDO_PROV', `<div><h1>${esc(r.empresa)}</h1><div>Estado de cuenta de proveedor · ${esc(r.zonaNombre)} (${esc(r.sedes.join(' + '))})</div></div>`, `<div>Estado de cuenta de proveedor · ${esc(r.zonaNombre)} (${esc(r.sedes.join(' + '))})</div>`)}<div style="text-align:right"><h1>${esc(r.proveedor)}</h1>${r.razon ? `<div>${esc(r.razon)}</div>` : ''}${r.rif ? `<div>RIF ${esc(r.rif)}</div>` : ''}</div></div>
       <div class="g"><div><b>Período:</b> ${r.desde ? esc(r.desde.split('-').reverse().join('/')) : 'desde el inicio'} al ${r.hasta ? esc(r.hasta.split('-').reverse().join('/')) : 'hoy'}</div><div><b>Emitido:</b> ${esc(r.emitido)} por ${esc(r.usuario)}</div></div>
       <table><thead><tr><th>Fecha</th><th>Movimiento</th><th>Detalle</th><th class="n">Cargo $</th><th class="n">Abono $</th><th class="n">Saldo $</th></tr></thead><tbody>
       ${r.desde ? `<tr><td></td><td colspan="4"><i>Saldo anterior</i></td><td class="n">${usd(r.saldoInicial)}</td></tr>` : ''}
@@ -358,7 +358,7 @@ async function estadoCuentaDlg(zona, proveedor, desde, hasta) {
       <table class="tot"><tr><td>Saldo inicial</td><td class="n">$ ${usd(r.saldoInicial)}</td></tr><tr><td>Cargos</td><td class="n">$ ${usd(r.cargos)}</td></tr><tr><td>Abonos</td><td class="n">− $ ${usd(r.abonos)}</td></tr>
         <tr class="g2"><td>Saldo</td><td class="n">$ ${usd(r.saldoFinal)}</td></tr></table>
       ${r.abiertos.length ? `<h3>Documentos por pagar</h3><table><thead><tr><th>Documento</th><th>Fecha</th><th>Vence</th><th class="n">Saldo $</th></tr></thead><tbody>${r.abiertos.map(o => `<tr><td>${TIPO_MOV_TXT[o.tipo] || ''} ${esc(o.documento)}</td><td>${esc(o.fecha)}</td><td>${esc(o.vence)}</td><td class="n">${usd(o.saldo)}</td></tr>`).join('')}</tbody></table>` : ''}
-      <div class="f"><div>Por la empresa</div><div>Por el proveedor (conforme)</div></div></body></html>`;
+      <div class="f"><div>Por la empresa</div><div>Por el proveedor (conforme)</div></div>${pieDoc(r.sedes.includes(S.sede) ? S.sede : r.sedes[0], 'EDO_PROV')}</body></html>`;
     vistaImpresion('Estado de cuenta ' + r.proveedor, 'Reporte en tamaño carta', doc, { wa: { tipo: 'Estado de cuenta', documento: r.proveedor, proveedor: r.proveedor,
       mensaje: `Buen día. Le enviamos el estado de cuenta de ${r.empresa} con ${r.proveedor} (${r.zonaNombre}). Saldo: $ ${usd(r.saldoFinal)}.` } });
   };
@@ -679,13 +679,13 @@ function pasarFaltantesDlg(p, alTerminar) {
 
 function imprimirPedido(p) {
   const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(p.numero)}</title><style>${ESTILO_DOC}</style></head><body>
-    <div class="cab"><div><h1>${esc(p.empresa)}</h1><div>${esc(p.sedeNombre)} ${p.sedeRazon ? '· ' + esc(p.sedeRazon) : ''} ${p.sedeRif ? '· RIF ' + esc(p.sedeRif) : ''}</div><div>Pedido a proveedor</div></div>
+    <div class="cab">${membreteDoc(p.sede, 'PEDIDO_PROV', `<div><h1>${esc(p.empresa)}</h1><div>${esc(p.sedeNombre)} ${p.sedeRazon ? '· ' + esc(p.sedeRazon) : ''} ${p.sedeRif ? '· RIF ' + esc(p.sedeRif) : ''}</div><div>Pedido a proveedor</div></div>`, '<div>Pedido a proveedor</div>')}
       <div style="text-align:right"><h1>${esc(p.numero)}</h1><div>${esc(p.fecha)}</div></div></div>
     <div class="g"><div><b>Proveedor:</b> ${esc(p.proveedor)}</div><div><b>Tienda que recibe:</b> ${esc(p.sede)}</div>${p.observacion ? `<div><b>Observación:</b> ${esc(p.observacion)}</div>` : ''}</div>
     <table><thead><tr><th class="solo-carta">#</th><th>Código</th><th>Descripción</th><th class="n">Cant.</th><th class="n solo-carta">Precio $</th><th class="n solo-carta">Importe $</th></tr></thead><tbody>
     ${p.items.map((i, n) => `<tr><td class="solo-carta">${n + 1}</td><td>${esc(i.codigo)}</td><td>${esc(i.descripcion)}</td><td class="n">${i.cantidad}</td><td class="n solo-carta">${usd(i.precio)}</td><td class="n solo-carta">${usd(i.cantidad * i.precio)}</td></tr>`).join('')}</tbody></table>
     <table class="tot solo-carta"><tr class="g2"><td>Total estimado</td><td class="n">$ ${usd(p.total)}</td></tr></table>
-    <p>Unidades: <b>${p.items.reduce((s, i) => s + i.cantidad, 0)}</b></p><div class="f"><div>Elaborado por</div><div>Aprobado por</div></div></body></html>`;
+    <p>Unidades: <b>${p.items.reduce((s, i) => s + i.cantidad, 0)}</b></p><div class="f"><div>Elaborado por</div><div>Aprobado por</div></div>${pieDoc(p.sede, 'PEDIDO_PROV')}</body></html>`;
   vistaImpresion('Pedido ' + p.numero, 'Vista previa del pedido', doc, { ticket: true, wa: { tipo: 'Pedido', documento: p.numero, proveedor: p.proveedor,
     mensaje: `Buen día. Le enviamos el pedido ${p.numero} de ${p.empresa} (${p.sedeNombre}): ${p.items.length} artículos, ${p.items.reduce((s, i) => s + i.cantidad, 0)} unidades. Por favor, confirme disponibilidad y precios.` } });
 }

@@ -135,7 +135,7 @@ async function imprimirPostventa(id) {
   const dev = d.items.filter(i => i.sentido === 'DEVUELTO'), ent = d.items.filter(i => i.sentido === 'ENTREGADO');
   const tabla = (t, l) => l.length ? `<h3>${t}</h3><table><thead><tr><th class="n">Cant.</th><th>Descripción</th><th class="n">Valor c/u</th><th class="n">Total</th></tr></thead><tbody>${l.map(fila).join('')}</tbody></table>` : '';
   const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(d.numero)}</title><style>${ESTILO_DOC}</style></head><body>
-    <div class="cab"><div><h1>${esc(d.empresa)}</h1><div>${esc(d.sedeNombre)}${d.sedeRif ? ' · RIF ' + esc(d.sedeRif) : ''}</div></div>
+    <div class="cab">${membreteDoc(d.sede, 'POSTVENTA', `<div><h1>${esc(d.empresa)}</h1><div>${esc(d.sedeNombre)}${d.sedeRif ? ' · RIF ' + esc(d.sedeRif) : ''}</div></div>`)}
       <div style="text-align:right"><h1>${esc(d.tipoNombre)}</h1><div style="font-size:16px"><b>${esc(d.numero)}</b></div><div>${esc(d.fecha)}</div><div>Nota ${esc(d.nota)}</div></div></div>
     <div class="g"><div><b>Cliente:</b> ${esc(d.cliente)}</div><div><b>Hecho por:</b> ${esc(d.usuario)}${d.autorizo ? ' · autorizó ' + esc(d.autorizo) : ''}</div><div style="grid-column:1/-1"><b>Motivo:</b> ${esc(d.motivo)}</div></div>
     ${tabla(d.tipo === 'MODIFICACION' ? 'Artículos que se quitan' : 'Devuelve', dev)}${tabla(d.tipo === 'MODIFICACION' ? 'Artículos que se agregan' : 'Se lleva', ent)}
@@ -144,7 +144,7 @@ async function imprimirPostventa(id) {
       ${d.reintegro ? `<tr><td>${d.cuentaId ? `Reintegro desde ${esc(d.cuenta)} a ${esc(d.beneficiario)} ${esc(d.beneficiarioDoc)}${d.bancoDestino ? ' · ' + esc(d.bancoDestino) : ''} · ref. ${esc(d.referencia)}` : 'Reintegro en efectivo'}</td><td class="n">${d.reintegroMoneda === 'BS' ? 'Bs ' + usd(d.reintegroMonto) : '$ ' + usd(d.reintegroMonto)}</td></tr>` : ''}
       ${d.cobrado ? `<tr><td>Cobrado</td><td class="n">$ ${usd(d.cobrado)}</td></tr>` : ''}${d.aDeuda ? `<tr><td>Sumado a la deuda</td><td class="n">$ ${usd(d.aDeuda)}</td></tr>` : ''}</table>
     <div class="f"><div>Recibe el cliente</div><div>Entrega la tienda</div></div>
-    <div class="pie">Nota de crédito interna. No sustituye documentos fiscales.</div></body></html>`;
+    ${pieDoc(d.sede, 'POSTVENTA')}</body></html>`;
   vistaImpresion(`${d.tipoNombre} ${d.numero}`, d.cliente, doc, { ticket: true, wa: { tipo: d.tipoNombre, documento: d.numero, clienteId: d.clienteId,
     mensaje: `Hola${d.cliente && !/CONSUMIDOR FINAL/i.test(d.cliente) ? ' ' + d.cliente : ''}. Le enviamos el comprobante de ${String(d.tipoNombre).toLowerCase()} ${d.numero} (nota ${d.nota}) de ${S.ini.empresa}.` } });
 }

@@ -22,6 +22,48 @@ const tasaImpl = () => (S.ini && S.ini.tasa && S.ini.tasa.implicita) || 0;
  *      tasaDef () → tasa a usar si la casilla está vacía (BCV), diferencial (mostrar el diferencial contra la implícita; por defecto sí)}.
  * Agrega la casilla del otro monto junto a la del monto y una línea con el diferencial; solo se ven cuando el pago es en Bs.
  */
+/**
+ * E19: membrete, pie de página y logo de los documentos, por tienda (Configuración → Impresión).
+ * [clave, nombre, pie de siempre]. El pie de siempre es el que sale si no se configura otro.
+ */
+const DOCS_IMPRESION = [
+  ['NOTA', 'Nota de venta', 'NO SE ACEPTAN DEVOLUCIONES DESPUÉS DE 48 HORAS EN PIEZAS ELÉCTRICAS. LA PÉRDIDA DE ESTE RECIBO ANULA LA GARANTÍA.'],
+  ['PRESUPUESTO', 'Presupuesto', 'Presupuesto sin compromiso de existencia. Los precios pueden cambiar.'],
+  ['ESPERA', 'Pedido en espera', ''],
+  ['POSTVENTA', 'Devolución o garantía', 'Nota de crédito interna. No sustituye documentos fiscales.'],
+  ['EDO_CLIENTE', 'Estado de cuenta del cliente', 'Los montos están en dólares. Un pago en bolívares se toma a la tasa del día del pago.'],
+  ['COMPRA', 'Comprobante de compra', ''],
+  ['PEDIDO_PROV', 'Pedido a proveedor', ''],
+  ['PAGO_PROV', 'Comprobante de pago a proveedor', ''],
+  ['EDO_PROV', 'Estado de cuenta de proveedor', ''],
+  ['TRASLADO', 'Traslado entre tiendas', ''],
+  ['CIERRE', 'Cierre de caja', ''],
+];
+const pieBase = doc => (DOCS_IMPRESION.find(d => d[0] === doc) || [])[2] || '';
+const impSede = sede => ((S.ini && S.ini.impresion) || {})[String(sede || '').toUpperCase()] || {};
+/** Tienda cuyo membrete usa un documento de zona: la tienda activa si es de esa zona, si no la primera de la zona. */
+function sedeDeZonaImp(zona) {
+  const l = (S.ini.sedes || []).filter(s => s.zona === zona && s.codigo !== 'TRANSITO');
+  return (l.find(s => s.codigo === S.sede) || l[0] || {}).codigo || S.sede;
+}
+/** Bloque izquierdo de la cabecera: logo + membrete configurado (o el de siempre, «auto»). «extra» sale siempre debajo del membrete. */
+function membreteDoc(sede, doc, auto, extra = '') {
+  const s = impSede(sede), d = (s.docs || {})[doc] || {}, m = (d.membrete || s.membrete || '').trim();
+  const l = m ? m.split('\n').map(x => x.trim()).filter(Boolean) : null;
+  const cuerpo = l ? `<div><h1>${esc(l[0])}</h1>${l.slice(1).map(x => `<div>${esc(x)}</div>`).join('')}${extra}</div>` : auto;
+  return s.logo ? `<div style="display:flex;gap:12px;align-items:center"><img src="${esc(s.logo)}" alt="" style="max-height:64px;max-width:170px;object-fit:contain">${cuerpo}</div>` : cuerpo;
+}
+/** Texto del pie (ya escapado): el configurado, o el de siempre del documento. */
+function pieDocTxt(sede, doc) {
+  const d = ((impSede(sede).docs) || {})[doc] || {};
+  return esc(d.pie || pieBase(doc)).replace(/\n/g, '<br>');
+}
+/** Pie completo (div) o vacío si no hay texto; «aviso» es un aviso automático que va antes del texto. */
+function pieDoc(sede, doc, aviso = '') {
+  const t = [aviso, pieDocTxt(sede, doc)].filter(Boolean).join('<br>');
+  return t ? `<div class="pie">${t}</div>` : '';
+}
+
 /** E18: días que cubre un mes (aaaa-mm) en formato dd/mm/aaaa, para mostrarlo junto a los filtros que son por mes. */
 function rangoMesTxt(mes) {
   if (!/^\d{4}-\d{2}$/.test(mes || '')) return '';

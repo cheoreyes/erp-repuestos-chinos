@@ -226,3 +226,18 @@ Tabla DEVOLUCIONES: columnas nuevas CUENTA_ID, BENEFICIARIO, BENEFICIARIO_DOC, B
 - **Pedido:** cada línea muestra el precio del tipo elegido (P1 $ o P2 $) y su Bs = $ × BCV; el total a Precio 1 también en Bs a la BCV. El cobro no cambia (Precio 1 en Bs se sigue cobrando a la tasa USDT).
 - **Fechas con día:** Movimientos fiscales se filtran con Desde / Hasta (`fiscalMovimientos` acepta `{desde, hasta}` además del mes); la Caja mayor abre en rango de fechas. Los filtros que siguen siendo por mes (libro 177, gastos fijos, cierre de mes, resumen de cierre) muestran los días que cubren.
 - Pruebas: `test/prueba-e18.js` y ajustes en `correr-pruebas.cjs` (diferencial contra la implícita; indicadores del año hasta hoy).
+
+## Entrega 19 — Membrete, pie y logo por tienda; equivalentes en Bs a la BCV y $ a la implícita (solo versión Supabase)
+
+- **Impresión** (`src/Impresion.gs`, tabla `IMPRESION`, pestaña Configuración → Impresión):
+  - Por tienda (fila con `DOC` vacío): logo y membrete. El logo (PNG o JPG, hasta 1 MB) va a Supabase Storage, carpeta pública `fotos`, ruta `logos/<tienda>/<n>-<tamaño>.<ext>`; al cambiarlo se borra el anterior. La ruta usa `Repo.siguiente('LOGO')`: no usar la hora, porque el motor repite la operación después de subir el archivo y una ruta distinta en cada repetición la deja en bucle.
+  - Por documento (`DOCS_IMPRESION`: NOTA, PRESUPUESTO, ESPERA, POSTVENTA, EDO_CLIENTE, COMPRA, PEDIDO_PROV, PAGO_PROV, EDO_PROV, TRASLADO, CIERRE): membrete propio opcional y pie de página.
+  - Sin membrete configurado, el documento sale como siempre (empresa, razón social, RIF y dirección de la tienda). El pie configurado reemplaza el texto de siempre del documento (que aparece ya escrito en Configuración); los avisos automáticos (VISTA PREVIA, apartado hasta…) salen igual.
+  - En pantalla: `membreteDoc`, `pieDoc` y `DOCS_IMPRESION` en App.html. Los documentos de zona (pago y estado de cuenta de proveedor) usan la tienda activa si es de la zona, si no la primera de la zona. Los reportes internos no cambian.
+  - Llega a todos en los datos iniciales (`impresion`).
+- **Equivalentes en finanzas** (`factoresTasa_` en Operaciones.gs): junto al $, «Bs a BCV» ($ × BCV) y «$ a implícita» ($ × BCV ÷ implícita).
+  - Estado financiero: resultados y flujo con las tasas del día de cada movimiento (`metricasPeriodo_`, `flujoZonas_` y `diferencialEgresos_` aceptan un factor por fecha); la posición, con las tasas de hoy. También en el CSV.
+  - Relación de gastos: cada gasto con las tasas de su fecha (`bsBcv`, `usdImpl`) y sus totales; en pantalla, impresión y CSV.
+  - Resumen del cierre de mes: columnas del total en Bs a BCV y $ a implícita (`equiv`).
+  - Resumen de cuentas por pagar: lo que se debe hoy, con las tasas de hoy.
+- Pruebas: `test/prueba-e19.js`.

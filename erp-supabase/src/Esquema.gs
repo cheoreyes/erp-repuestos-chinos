@@ -167,6 +167,7 @@ const TABLAS = {
   FISCAL_CXP_PAGOS: ['ID', 'FECHA', 'COMPRA_ID', 'ABONO_ID', 'PROVEEDOR', 'MONTO_BS', 'USUARIO', 'ESTADO', 'ANULADO_POR'],
   // Entrega 17: fotos de los artículos (el archivo está en Supabase Storage, carpeta «fotos»).
   FOTOS:           ['ID', 'ITEM_ID', 'RUTA', 'FECHA', 'USUARIO', 'ACTIVO'],
+  IMPRESION:       ['SEDE', 'DOC', 'MEMBRETE', 'PIE', 'LOGO', 'FECHA', 'USUARIO'],
 };
 
 // Columnas que deben guardarse como texto (códigos con ceros o espacios).
@@ -206,6 +207,7 @@ const COLUMNAS_TEXTO = {
   FISCAL_COMPRAS: ['RIF', 'NUMERO', 'PROVEEDOR', 'FACTURA', 'PERIODO'],
   FISCAL_CXP_PAGOS: ['PROVEEDOR'],
   FOTOS: ['RUTA'],
+  IMPRESION: ['SEDE', 'DOC', 'MEMBRETE', 'PIE', 'LOGO'],
   GASTOS: ['NUMERO', 'DOCUMENTO', 'PERIODO', 'VENCE'],
   GASTOS_PAGOS: ['REFERENCIA'],
   PRESTAMOS: ['NUMERO'],

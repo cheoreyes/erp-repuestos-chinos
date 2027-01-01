@@ -376,7 +376,8 @@ function listarGastos(token, f) {
   const per = verPersonales_(ses), hoy = hoy0_(), aviso = num_(config_('CXP_POR_VENCER_DIAS', '7'));
   const txt = norm_(f.texto);
   const filas = [];
-  const tot = { monto: 0, pagado: 0, saldo: 0, vencido: 0, porNaturaleza: {} };
+  const tot = { monto: 0, pagado: 0, saldo: 0, vencido: 0, porNaturaleza: {}, bsBcv: 0, usdImpl: 0 };
+  const T = historialTasas_(); // E19: equivalentes con las tasas del día de cada gasto
   Repo.filas('GASTOS').forEach(function (g) {
     if (!num_(g.ID)) return;
     const nat = txt_(g.NATURALEZA);
@@ -399,14 +400,18 @@ function listarGastos(token, f) {
     if (f.estado === 'VENCIDO' ? o.alerta !== 'VENCIDO' : f.estado && est !== f.estado) return;
     if (txt && norm_([o.numero, o.descripcion, o.beneficiario, o.documento, o.categoria, o.cuenta].join(' ')).indexOf(txt) < 0) return;
     o.parte = redondear_(o.monto * parte);
+    const tz = T.en(g.FECHA);
+    o.bsBcv = redondear_(o.parte * (tz.bcv || 0));
+    o.usdImpl = redondear_(tz.bcv && tz.impl ? o.parte * tz.bcv / tz.impl : o.parte);
     filas.push(o);
     if (est === 'ANULADO') return;
+    tot.bsBcv += o.bsBcv; tot.usdImpl += o.usdImpl;
     tot.monto += o.parte; tot.pagado += o.pagado * parte; tot.saldo += o.saldo * parte;
     if (o.alerta === 'VENCIDO') tot.vencido += o.saldo * parte;
     tot.porNaturaleza[nat] = (tot.porNaturaleza[nat] || 0) + o.parte;
   });
   filas.sort(function (a, b) { return a.fechaISO < b.fechaISO ? 1 : a.fechaISO > b.fechaISO ? -1 : b.id - a.id; });
-  ['monto', 'pagado', 'saldo', 'vencido'].forEach(function (k) { tot[k] = redondear_(tot[k]); });
+  ['monto', 'pagado', 'saldo', 'vencido', 'bsBcv', 'usdImpl'].forEach(function (k) { tot[k] = redondear_(tot[k]); });
   Object.keys(tot.porNaturaleza).forEach(function (k) { tot.porNaturaleza[k] = redondear_(tot.porNaturaleza[k]); });
   return { filas: filas.slice(0, num_(f.limite) || 2000), total: filas.length, totales: tot };
 }

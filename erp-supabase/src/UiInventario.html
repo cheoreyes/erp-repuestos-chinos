@@ -545,7 +545,7 @@ async function imprimirTraslado(id) {
     const t = await conCarga(call('getTraslado', id));
     const costos = t.total !== null;
     const doc = (`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(t.numero)}</title><style>${ESTILO_DOC}</style></head><body>
-      <div class="cab"><div><h1>${esc(t.empresa)}</h1><div>Reporte de traslado entre tiendas</div></div><div style="text-align:right"><h1>${esc(t.numero)}</h1><span class="est">${esc(t.estado.replace(/_/g, ' '))}</span></div></div>
+      <div class="cab">${membreteDoc(t.origen, 'TRASLADO', `<div><h1>${esc(t.empresa)}</h1><div>Reporte de traslado entre tiendas</div></div>`, '<div>Reporte de traslado entre tiendas</div>')}<div style="text-align:right"><h1>${esc(t.numero)}</h1><span class="est">${esc(t.estado.replace(/_/g, ' '))}</span></div></div>
       <div class="g"><div><b>Origen:</b> ${esc(t.origen)} · ${esc(t.origenNombre)} ${t.origenRazon ? '(' + esc(t.origenRazon) + ')' : ''}</div><div><b>Destino:</b> ${esc(t.destino)} · ${esc(t.destinoNombre)} ${t.destinoRazon ? '(' + esc(t.destinoRazon) + ')' : ''}</div>
         <div><b>Emitido:</b> ${esc(t.fecha)} por ${esc(t.emitidoPor)}</div><div><b>Recibido:</b> ${t.recibidoPor ? esc(t.fechaRecibido) + ' por ' + esc(t.recibidoPor) : 'Pendiente (en tránsito)'}</div>
         ${t.observacion ? `<div><b>Observación:</b> ${esc(t.observacion)}</div>` : ''}${t.obsRecepcion ? `<div><b>Recepción:</b> ${esc(t.obsRecepcion)}</div>` : ''}
@@ -554,7 +554,7 @@ async function imprimirTraslado(id) {
       ${t.items.map((i, n) => `<tr><td class="solo-carta">${n + 1}</td><td>${esc(i.codigoInterno)}</td><td class="solo-carta"><span class="pv" style="background:${esc(colorProv(i.proveedor))}"></span>${puede('ver_proveedor') ? esc(i.proveedor) : ''} ${esc(i.codigoProveedor)}</td><td>${esc(i.descripcion)}<br><small>${esc(i.aplicacion)}</small></td><td class="n">${i.enviada}</td><td class="n">${i.recibida === null ? '' : i.recibida}</td>${costos ? `<td class="n solo-carta">${usd(i.costo)}</td><td class="n solo-carta">${usd(i.costo * i.enviada)}</td>` : ''}</tr>`).join('')}
       </tbody>${costos ? `<tfoot><tr><th colspan="7" class="n">Total a costo</th><th class="n">${usd(t.total)}</th></tr></tfoot>` : ''}</table>${costos ? `<p class="solo-ticket"><b>Total a costo: $ ${usd(t.total)}</b></p>` : ''}
       <p>Total de unidades enviadas: <b>${t.items.reduce((a, i) => a + i.enviada, 0)}</b></p>
-      <div class="f"><div>Entrega (${esc(t.origen)})</div><div>Recibe (${esc(t.destino)})</div></div></body></html>`);
+      <div class="f"><div>Entrega (${esc(t.origen)})</div><div>Recibe (${esc(t.destino)})</div></div>${pieDoc(t.origen, 'TRASLADO')}</body></html>`);
     vistaImpresion('Reporte ' + t.numero, 'Vista previa del comprobante de traslado', doc, { ticket: true });
   } catch (e) { fallo(e); }
 }
