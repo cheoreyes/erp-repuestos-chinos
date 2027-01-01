@@ -705,6 +705,7 @@ function dialogoPagoCompra(c, alTerminar) {
     $('#pgEq').textContent = enBs ? `Se pagan Bs ${usd(m * t)}${tasa() ? ` (a la BCV serían $ ${usd(m * t / tasa())})` : ''}.` : '';
   };
   fm.cuentaId.onchange = eq; fm.tasa.oninput = eq; fm.monto.oninput = eq;
+  montoTriple({ form: fm, monto: fm.monto, tasa: fm.tasa, esBs: () => { const o = fm.cuentaId.selectedOptions[0]; return !!(o && o.dataset.m === 'BS'); }, montoEnUsd: true, tasaDef: () => tasa() });
   fm.addEventListener('submit', async e => {
     e.preventDefault();
     try {

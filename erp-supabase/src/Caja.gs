@@ -347,7 +347,7 @@ function registrarEgreso(token, datos) {
     const mov = { ID: id, CAJA_ID: num_(c.ID), FECHA: new Date(), SEDE: c.SEDE, TIPO: post ? 'EGRESO_POST' : 'EGRESO', MONEDA: moneda, MONTO: monto,
       MOTIVO: motivo, DOCUMENTO: txt_(datos.documento).toUpperCase(), USUARIO: ses.usuario, ESTADO: 'ACTIVO', GASTO_ID: '', DESTINO: destino, BILLETES: billetes };
     let gasto = null, abono = null;
-    if (destino === 'GASTO') { gasto = gastoDeEgreso_(ses, c, mov, datos.cuentaGastoId); mov.GASTO_ID = gasto.id; }
+    if (destino === 'GASTO') { gasto = gastoDeEgreso_(ses, c, mov, datos.cuentaGastoId, datos.tasa); mov.GASTO_ID = gasto.id; }
     if (destino === 'PROVEEDOR') {
       // Pago al proveedor con el efectivo de la caja: se abona a su cuenta de la zona (de la factura más vieja a la más nueva).
       const x = validarAbono_(ses, { zona: zonaDeSede_(c.SEDE), proveedor: datos.proveedor, tipo: 'PAGO', cuenta: 'CAJA ' + txt_(c.NUMERO), moneda: moneda,

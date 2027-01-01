@@ -214,13 +214,15 @@ function pintarPedido() {
       ${V.origen ? `<div class="nota" style="margin-top:8px">Retomando ${esc(TITULO_NOTA[V.origen.tipo] || '')} <b>${esc(V.origen.numero)}</b>. Al cobrar o guardar, queda convertido.</div>` : ''}</div>
     <div class="items">${c.lineas.length ? c.lineas.map((l, n) => {
       const disp = disponiblePos(l.it.itemId);
+      // E18: la línea muestra el precio del tipo elegido (P1 $ o P2 $) y sus Bs a tasa BCV.
+      const tp = tipoPedido(V), pu = tp === 'P1' ? l.p1 : l.p2;
       return `<div class="it"><div style="min-width:0"><div class="n">${l.f ? esc(val(l.f, 'DESC')) : 'Ítem ' + l.it.itemId}</div><div class="c">${l.f ? etiquetaItem(l.f) : ''}</div></div>
         <div class="num"><div class="precios"><span class="p1">$ ${usd(l.t1)}</span><span class="p2">$ ${usd(l.t2)}</span></div></div>
         <div class="ctrl" style="grid-column:1/-1"><span class="paso"><button data-menos="${n}">−</button><input data-cant="${n}" value="${l.it.cantidad}" inputmode="numeric"><button data-mas="${n}">+</button></span>
-          <label class="det" style="display:flex;align-items:center;gap:4px" title="Precio 1 unitario. Bajarlo pide la clave de un supervisor">P1 $<input class="dto" data-pre="${n}" type="number" min="0" step="0.01" value="${r2(l.p1)}" style="width:72px;${l.bajado ? 'border-color:var(--ambar)' : ''}"></label>
-          ${tasa() ? `<label class="det" style="display:flex;align-items:center;gap:4px" title="Precio 2 unitario en bolívares a tasa BCV. Al cambiarlo se recalcula el Precio 1. Bajarlo pide la clave de un supervisor">Bs<input class="dto" data-bs="${n}" type="number" min="0" step="0.01" value="${r2(l.p2 * tasa())}" style="width:96px;${l.bajado ? 'border-color:var(--ambar)' : ''}"></label>` : ''}
+          <label class="det" style="display:flex;align-items:center;gap:4px" title="${tp === 'P1' ? 'Precio 1' : 'Precio 2'} unitario en dólares. Bajarlo pide la clave de un supervisor">${tp} $<input class="dto" data-pre="${n}" type="number" min="0" step="0.01" value="${r2(pu)}" style="width:72px;${l.bajado ? 'border-color:var(--ambar)' : ''}"></label>
+          ${tasa() ? `<label class="det" style="display:flex;align-items:center;gap:4px" title="${tp === 'P1' ? 'Precio 1' : 'Precio 2'} unitario en bolívares a tasa BCV. Bajarlo pide la clave de un supervisor">Bs<input class="dto" data-bs="${n}" type="number" min="0" step="0.01" value="${r2(pu * tasa())}" style="width:96px;${l.bajado ? 'border-color:var(--ambar)' : ''}"></label>` : ''}
           <label class="det" style="display:flex;align-items:center;gap:4px">Desc.<input class="dto" data-dto="${n}" type="number" min="0" max="100" step="0.5" value="${l.d || ''}" placeholder="0">%</label>
-          ${l.bajado || l.subido ? `<span class="det ${l.bajado ? 'ambar' : ''}" title="Precio de lista">lista $ ${usd(l.lista)}${l.it.bajoCosto ? ' · <b class="rojo">bajo costo</b>' : ''}</span>` : ''}
+          ${l.bajado || l.subido ? `<span class="det ${l.bajado ? 'ambar' : ''}" title="Precio de lista">lista $ ${usd(tp === 'P1' || !l.f ? l.lista : p2De(l.f))}${l.it.bajoCosto ? ' · <b class="rojo">bajo costo</b>' : ''}</span>` : ''}
           <span class="disp ${l.it.cantidad > disp ? 'error' : ''}" title="Disponible en ${esc(S.sede)}">Disp. ${disp}</span><div class="espacio"></div>
           <button class="quitar" data-quitar="${n}" title="Quitar del pedido">${ico('x')}</button></div></div>`;
     }).join('') : `<div class="vacio" style="padding:24px 0">${ico('carrito')}<div>Busca artículos y agrégalos al pedido.</div></div>`}</div>
@@ -230,7 +232,7 @@ function pintarPedido() {
         <label style="flex:1">Vehículo / placa<input id="pvVeh" list="lVeh" value="${esc(V.vehiculo)}" placeholder="Elige o escribe uno nuevo"><datalist id="lVeh">${(S.vehiculos || []).map(x => `<option>${esc(x)}</option>`).join('')}</datalist></label>
       <label class="obs" title="Dato interno: no sale impreso en la nota">Obs. interna (no sale en la nota)<input id="pvObsI" value="${esc(V.obsInterna || '')}" placeholder="Revendedor, taller, teléfono…"></label></div>
       <div class="tot-pos">
-        <div class="p1 elegible ${tipoPedido(V) === 'P1' ? 'activo' : ''}" data-tped="P1" title="Clic: usar Precio 1 en el presupuesto, el pedido, la vista previa, el mensaje y el cobro"><div class="t">Total a Precio 1 · divisas${tipoPedido(V) === 'P1' ? ' ✓' : ''}${c.redondeado ? ' · redondeado' : ''}</div><div class="v">$ ${usd(c.T1)}</div><div class="det">${tasaDe('P1') ? 'Bs a ' + usd(tasaDe('P1')) + ' · ' + bs(c.T1 * tasaDe('P1')) : ''}</div></div>
+        <div class="p1 elegible ${tipoPedido(V) === 'P1' ? 'activo' : ''}" data-tped="P1" title="Clic: usar Precio 1 en el presupuesto, el pedido, la vista previa, el mensaje y el cobro"><div class="t">Total a Precio 1 · divisas${tipoPedido(V) === 'P1' ? ' ✓' : ''}${c.redondeado ? ' · redondeado' : ''}</div><div class="v">$ ${usd(c.T1)}</div><div class="det">${tasa() ? bs(c.T1 * tasa()) + ' · tasa BCV' : 'sin tasa'}</div></div>
         <div class="p2 elegible ${tipoPedido(V) === 'P2' ? 'activo' : ''}" data-tped="P2" title="Clic: usar Precio 2 en el presupuesto, el pedido, la vista previa, el mensaje y el cobro"><div class="t">Total a Precio 2 · bolívares${tipoPedido(V) === 'P2' ? ' ✓' : ''}${c.redondeado ? ' · redondeado' : ''}</div><div class="v">$ ${usd(c.T2)}</div><div class="det">${tasa() ? bs(c.T2 * tasa()) + ' · tasa BCV' : 'sin tasa'}</div></div>
       </div>
       ${c.bajados.length && !puede('descuento_autorizar') ? `<div class="nota alerta" style="margin-bottom:8px">${ico('llave')} Bajaste el precio de ${c.bajados.length} artículo(s): pedirá la clave de un supervisor${V.autPrecio ? ` · <b>autorizado por ${esc(V.autPrecio.nombre)}</b>` : ''}.</div>` : ''}
@@ -248,18 +250,21 @@ function pintarPedido() {
   $$('[data-mas]', caja).forEach(b => b.onclick = () => { const it = V.items[b.dataset.mas]; it.cantidad++; limitar(it); pintarPedido(); });
   $$('[data-cant]', caja).forEach(i => i.onchange = () => { const it = V.items[i.dataset.cant]; it.cantidad = Math.max(1, Math.floor(Number(i.value) || 1)); limitar(it); pintarPedido(); });
   $$('[data-dto]', caja).forEach(i => i.onchange = () => { const it = V.items[i.dataset.dto]; it.descPct = Math.min(100, Math.max(0, Number(i.value) || 0)); if (it.precio1) revisarPrecioLinea(it); pintarPedido(); });
-  // Precio escrito en bolívares (Precio 2 a tasa BCV): se convierte al Precio 1 equivalente con la tasa implícita.
+  // E18: el precio se escribe en $ del tipo elegido o en Bs (a tasa BCV); se guarda siempre como Precio 1.
+  // Precio 2 → Precio 1 con la tasa implícita (o la proporción de la lista si no hay implícita).
+  const p1DeP2 = (f, p2) => { const l1 = Number(val(f, 'P1')) || 0, l2 = Number(val(f, 'P2')) || 0; return tasaImpl() && tasa() ? p2 * tasa() / tasaImpl() : l2 ? p2 * l1 / l2 : p2; };
+  const aP1 = (f, p) => tipoPedido(V) === 'P1' ? p : p1DeP2(f, p);
   $$('[data-bs]', caja).forEach(i => i.onchange = () => {
     const it = V.items[i.dataset.bs], f = itemDe(it.itemId), bsU = Number(i.value) || 0;
-    const l1 = Number(val(f, 'P1')) || 0, l2 = Number(val(f, 'P2')) || 0, p2 = bsU / tasa();
-    const p1 = !(bsU > 0) ? l1 : tasaImpl() ? p2 * tasa() / tasaImpl() : l2 ? p2 * l1 / l2 : p2;
-    const pre = $(`[data-pre="${i.dataset.bs}"]`, caja);
-    pre.value = r2(p1);
-    pre.onchange();
+    fijarPrecio(it, f, bsU > 0 ? aP1(f, bsU / tasa()) : 0);
   });
   $$('[data-pre]', caja).forEach(i => i.onchange = () => {
-    const it = V.items[i.dataset.pre], f = itemDe(it.itemId), lista = Number(val(f, 'P1')) || 0;
-    let v = r2(Number(i.value) || 0);
+    const it = V.items[i.dataset.pre], f = itemDe(it.itemId), p = Number(i.value) || 0;
+    fijarPrecio(it, f, p > 0 ? aP1(f, p) : 0);
+  });
+  function fijarPrecio(it, f, p1) {
+    const lista = Number(val(f, 'P1')) || 0;
+    let v = r2(p1);
     if (!(v > 0)) v = lista;
     const antes = Number(it.precio1) > 0 ? Number(it.precio1) : lista;
     it.precio1 = Math.abs(v - lista) < 0.005 ? undefined : v;
@@ -267,7 +272,7 @@ function pintarPedido() {
     if (v < antes - 0.005) V.autPrecio = null; // un precio más bajo necesita una autorización nueva
     if (it.precio1) revisarPrecioLinea(it);
     pintarPedido();
-  });
+  }
   $$('[data-quitar]', caja).forEach(b => b.onclick = () => { V.items.splice(Number(b.dataset.quitar), 1); pintarPedido(); });
   if ($('#pvVaciar')) $('#pvVaciar').onclick = () => { S.venta = ventaVacia(); pintarClientePos(); repintar(); };
   $$('[data-tped]', caja).forEach(b => b.onclick = () => { V.tipoPrecio = b.dataset.tped; pintarPedido(); });

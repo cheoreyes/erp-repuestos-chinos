@@ -15,6 +15,66 @@ const puede = p => S.ses && (S.ses.permisos.includes('*') || S.ses.permisos.incl
 const tasa = () => (S.ini && S.ini.tasa && S.ini.tasa.usada) || 0;
 /** Tasa implícita única del día (0 si no se ha cargado). */
 const tasaImpl = () => (S.ini && S.ini.tasa && S.ini.tasa.implicita) || 0;
+
+/**
+ * E18: Monto $, Monto Bs y Tasa enlazados en un pago en bolívares: se escriben dos y el tercero se calcula.
+ * o = {form, monto (input del monto), tasa (input de la tasa), esBs () → bool, montoEnUsd (el input monto es en $),
+ *      tasaDef () → tasa a usar si la casilla está vacía (BCV), diferencial (mostrar el diferencial contra la implícita; por defecto sí)}.
+ * Agrega la casilla del otro monto junto a la del monto y una línea con el diferencial; solo se ven cuando el pago es en Bs.
+ */
+/** E18: días que cubre un mes (aaaa-mm) en formato dd/mm/aaaa, para mostrarlo junto a los filtros que son por mes. */
+function rangoMesTxt(mes) {
+  if (!/^\d{4}-\d{2}$/.test(mes || '')) return '';
+  const fin = new Date(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0).getDate();
+  return `del 01/${mes.slice(5, 7)}/${mes.slice(0, 4)} al ${fin}/${mes.slice(5, 7)}/${mes.slice(0, 4)}`;
+}
+document.addEventListener('input', e => {
+  if (e.target && e.target.type === 'month') { const s = e.target.parentElement && e.target.parentElement.querySelector('.dias-mes'); if (s) s.textContent = rangoMesTxt(e.target.value); }
+});
+
+function montoTriple(o) {
+  const lab = o.monto.closest('label');
+  const otro = document.createElement('label');
+  otro.className = 'triple';
+  otro.innerHTML = `${o.montoEnUsd ? 'Monto Bs' : 'Monto $'}<input type="number" min="0" step="0.01" data-triple>`;
+  lab.after(otro);
+  const q = otro.querySelector('input');
+  const dif = document.createElement('div');
+  dif.className = 'det triple-dif'; dif.style.gridColumn = '1/-1';
+  const tl = o.tasa.closest('label');
+  (o.difTras || (tl && (otro.compareDocumentPosition(tl) & Node.DOCUMENT_POSITION_FOLLOWING) ? tl : otro)).after(dif);
+  const tasaDef = () => (o.tasaDef ? o.tasaDef() : 0) || tasa();
+  const T = () => Number(o.tasa.value) || tasaDef();
+  let orden = ['m', 't'], ocupado = false;
+  const poner = (inp, v) => { ocupado = true; inp.value = v > 0 ? (Math.round(v * 100) / 100) : ''; inp.dispatchEvent(new Event('input', { bubbles: true })); ocupado = false; };
+  const usdBs = () => { const m = Number(o.monto.value) || 0, x = Number(q.value) || 0; return o.montoEnUsd ? { usd: m, bs: x } : { usd: x, bs: m }; };
+  const pintar = () => {
+    const bsM = o.esBs();
+    otro.style.display = bsM ? '' : 'none';
+    const v = usdBs(), im = tasaImpl();
+    if (!bsM || o.diferencial === false || !(v.bs > 0) || !(v.usd > 0) || !im) { dif.textContent = ''; return; }
+    const d = Math.round((v.bs / im - v.usd) * 100) / 100;
+    dif.innerHTML = `Tasa del pago ${usd(v.bs / v.usd, 2)} · implícita ${usd(im, 2)}: ` + (Math.abs(d) < 0.01 ? 'sin diferencial cambiario.'
+      : d > 0 ? `<b class="rojo">gasto por diferencial cambiario $ ${usd(d)}</b> (se paga por encima de la implícita).` : `<b class="verde">ahorro por diferencial cambiario $ ${usd(-d)}</b> (se paga por debajo de la implícita).`);
+  };
+  const calc = src => {
+    if (ocupado) return;
+    if (src) { orden = orden.filter(x => x !== src); orden.push(src); if (orden.length > 2) orden.shift(); }
+    if (!o.esBs()) { pintar(); return; }
+    const falta = ['m', 'q', 't'].find(x => orden.indexOf(x) < 0);
+    const m = Number(o.monto.value) || 0, x = Number(q.value) || 0, t = T();
+    if (falta === 'q') { ocupado = true; q.value = m > 0 && t > 0 ? Math.round((o.montoEnUsd ? m * t : m / t) * 100) / 100 : ''; ocupado = false; }
+    else if (falta === 'm' && t > 0) poner(o.monto, o.montoEnUsd ? x / t : x * t);
+    else if (falta === 't' && m > 0 && x > 0) { ocupado = true; o.tasa.value = Math.round((o.montoEnUsd ? x / m : m / x) * 10000) / 10000; o.tasa.dispatchEvent(new Event('input', { bubbles: true })); ocupado = false; }
+    pintar();
+  };
+  o.monto.addEventListener('input', () => calc('m'));
+  o.tasa.addEventListener('input', () => calc('t'));
+  q.addEventListener('input', () => calc('q'));
+  ['change', 'click'].forEach(ev => o.form.addEventListener(ev, e => { if (e.target !== q) setTimeout(() => calc(null)); }));
+  calc(null);
+  return { refrescar: () => calc(null) };
+}
 /** Tasa USDT (Binance) del día (0 si no se ha cargado). */
 const tasaUsdt = () => (S.ini && S.ini.tasa && S.ini.tasa.usdt) || 0;
 /** Tasa a la que se convierten los Bs: USDT con Precio 1 (sin USDT cargada, la implícita), BCV con Precio 2. */

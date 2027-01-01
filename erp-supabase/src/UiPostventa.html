@@ -293,7 +293,7 @@ async function vReportes(v, tab) {
       ${tab === 'utilidad' ? `<label>Por${sel('rfP', [['ARTICULO', 'Artículo'], ['PROVEEDOR', 'Proveedor'], ['VENDEDOR', 'Vendedor']], f.por)}</label>` : ''}
       ${tab === 'vendidos' ? `<label>Por${sel('rfM', [['ARTICULO', 'Artículo'], ['PROVEEDOR', 'Proveedor'], ['CATEGORIA', 'Categoría']], f.porMv)}</label><label>Ordenar por${sel('rfO', [['UNIDADES', 'Unidades'], ['VENTA', 'Venta $']], f.orden)}</label>` : ''}
       ${tab === 'cierre' ? `<label>Resumen${sel('rfV', [['MES', 'Del mes'], ['ANIO', 'Del año']], f.vistaCierre)}</label>
-        ${f.vistaCierre === 'MES' ? `<label>Mes<input type="month" id="rfPe" value="${esc(f.periodo)}"></label>` : `<label>Año<input type="number" id="rfAn" min="2020" max="2100" value="${esc(f.anio)}" style="width:90px"></label>`}` : ''}
+        ${f.vistaCierre === 'MES' ? `<label>Mes<input type="month" id="rfPe" value="${esc(f.periodo)}"><span class="det dias-mes">${rangoMesTxt(f.periodo)}</span></label>` : `<label>Año<input type="number" id="rfAn" min="2020" max="2100" value="${esc(f.anio)}" style="width:90px"></label>`}` : ''}
       <button class="btn primario" id="rfOk">${ico('grafico')} Ver</button></div></div><div id="rpCont">${vacio('Cargando…', 'grafico')}</div>`;
   $$('.tabs button', v).forEach(b => b.onclick = () => vReportes(v, b.dataset.t));
   const leer = () => {

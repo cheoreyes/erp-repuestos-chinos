@@ -60,7 +60,18 @@ if (vIni > 0 && vFin > vIni) fuente = fuente.slice(0, vIni) + "console.log('  (v
   ["clienteId:__CL})`), 'RIF completo', 'v3.5: para facturar el cliente necesita el RIF completo (9 dígitos)');",
    "clienteId:__CL,rif:\"V-12345678-9\"})`), 'no es válido', 'el RIF escrito en la factura se revisa con su dígito verificador');"],
   ["ok(a.totalErrores === 3 && a.avisos.some(x => /RIF completo/.test(x.motivo)), 'clientes: correo, tipo de documento y repetido son errores; la cédula sin RIF completo es aviso');",
-   "ok(a.totalErrores === 3 && !a.avisos.some(x => /RIF completo/.test(x.motivo)), 'clientes: correo, tipo de documento y repetido son errores; la cédula sola ya no es aviso (el RIF se toma al facturar)');"]]
+   "ok(a.totalErrores === 3 && !a.avisos.some(x => /RIF completo/.test(x.motivo)), 'clientes: correo, tipo de documento y repetido son errores; la cédula sola ya no es aviso (el RIF se toma al facturar)');"],
+  // Entrega 18: el diferencial cambiario de los pagos en Bs se mide contra la tasa implícita del día (antes, contra la BCV).
+  ["pv.pagoBcv === 136.84 && pv.diferencia === 6.84 &&", "pv.pagoBcv === 136.84 && Math.abs(pv.diferencia - difImpl18()) < 0.011 &&"],
+  ["const pv = R('previsualizarPagoProveedor(__A,{zona:\"MARACAY\",proveedor:\"PROV CXP\",tipo:\"PAGO\",cuentaId:__CB,monto:52000,tasa:400,bcv:380})');",
+   "const difImpl18 = () => { const i = R('tasaActual_().implicita'); return i ? Math.round((52000 / i - 130) * 100) / 100 : 6.84; };\nconst pv = R('previsualizarPagoProveedor(__A,{zona:\"MARACAY\",proveedor:\"PROV CXP\",tipo:\"PAGO\",cuentaId:__CB,monto:52000,tasa:400,bcv:380})');"],
+  ["ec.abiertos.length === 2 && ec.diferencial === 6.84,", "ec.abiertos.length === 2 && Math.abs(ec.diferencial - difImpl18()) < 0.011,"],
+  // El año cambió (las pruebas registran gastos con la fecha de hoy): los indicadores «del año» cubren hasta hoy.
+  ["R('indicadoresGastos(__A,{desde:\"2026-01-01\",hasta:\"2026-12-31\"})')", "R('indicadoresGastos(__A,{desde:\"2026-01-01\",hasta:\"2099-12-31\"})')"],
+  // La utilidad neta incluye el diferencial cambiario de los egresos en Bs (gasto resta, ahorro suma).
+  ["Math.abs(r.utilidadNeta - (r.utilidadBruta - r.gastosOperativos - r.perdidas - r.gastosFinancieros)) < 0.05",
+   "Math.abs(r.utilidadNeta - (r.utilidadBruta - r.gastosOperativos - r.perdidas - r.gastosFinancieros - r.diferencialGasto + r.diferencialIngreso)) < 0.05"],
+]
   .forEach(([a, b]) => { if (fuente.indexOf(a) < 0) throw new Error('No se encontró en prueba.js: ' + a); fuente = fuente.split(a).join(b); });
 // Pruebas propias de la versión Supabase, antes del resumen.
 const extra = fs.readdirSync(__dirname).filter(f => /^prueba-.+\.js$/.test(f)).sort().map(f => fs.readFileSync(path.join(__dirname, f), 'utf8')).join('\n');

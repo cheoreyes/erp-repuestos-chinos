@@ -214,3 +214,15 @@ Tabla DEVOLUCIONES: columnas nuevas CUENTA_ID, BENEFICIARIO, BENEFICIARIO_DOC, B
   - El lote de hoy queda «Abierto» mientras la caja de la tienda siga abierta. Al cerrar la caja pasa a «Cerrado · por liquidar».
   - Se liquida una vez con lo que abonó el banco. La liquidación se guarda con `TERMINAL = CUENTA:<id>`; las liquidaciones de antes (por terminal) se suman al lote de su cuenta.
 - Pruebas: `test/prueba-e17.js`.
+
+## Entrega 18 — Diferencial cambiario contra la implícita, montos $ / Bs enlazados y fechas con día (solo versión Supabase)
+
+- **Diferencial cambiario de los egresos en Bs.** Cada pago en bolívares (pagos de gastos, abonos a proveedores, retiros de caja a gasto y pagos de préstamos recibidos) se compara con la **tasa implícita del día del pago**: `Bs ÷ implícita − $ registrados`.
+  - Positivo (se pagó a una tasa por encima de la implícita): **gasto por diferencial cambiario**. Negativo: **ahorro (ingreso) por diferencial**. Los pagos en $ (efectivo, Zelle, custodia, USDT) no tienen diferencial.
+  - No se guardan como gastos aparte: `diferencialEgresos_(desde, hasta, enSede, zonas)` (Operaciones.gs) los calcula de los pagos registrados, así una anulación los quita sola. El de un gasto cae en sus tiendas según su reparto; el de un proveedor, en la zona.
+  - El estado financiero muestra dos líneas nuevas (gasto y ahorro por diferencial) y la **utilidad neta** las incluye. También en su CSV.
+  - En Cuentas por pagar, la diferencia de cada abono (`datosPago_`, Cxp.gs) ahora es contra la implícita (antes contra la BCV).
+- **Monto $, Monto Bs y Tasa enlazados** (`montoTriple`, App.html): en un pago en Bs se escriben dos y el tercero se calcula; la tasa viene con la BCV del día. Muestra al momento si el pago deja gasto o ahorro por diferencial. Está en: nuevo gasto, pago de gasto, pago de préstamo, retiro de caja (a gasto o a proveedor), abono a proveedor y pago de una compra. El retiro de caja a un gasto en Bs ahora guarda la tasa del pago.
+- **Pedido:** cada línea muestra el precio del tipo elegido (P1 $ o P2 $) y su Bs = $ × BCV; el total a Precio 1 también en Bs a la BCV. El cobro no cambia (Precio 1 en Bs se sigue cobrando a la tasa USDT).
+- **Fechas con día:** Movimientos fiscales se filtran con Desde / Hasta (`fiscalMovimientos` acepta `{desde, hasta}` además del mes); la Caja mayor abre en rango de fechas. Los filtros que siguen siendo por mes (libro 177, gastos fijos, cierre de mes, resumen de cierre) muestran los días que cubren.
+- Pruebas: `test/prueba-e18.js` y ajustes en `correr-pruebas.cjs` (diferencial contra la implícita; indicadores del año hasta hoy).

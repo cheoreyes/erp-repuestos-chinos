@@ -634,11 +634,11 @@ function indicadoresGastos(token, f) {
 /* ───────────── Egreso de caja = gasto ───────────── */
 
 /** Lo llama registrarEgreso (dentro de su lock). */
-function gastoDeEgreso_(ses, c, mov, cuentaGastoId) {
+function gastoDeEgreso_(ses, c, mov, cuentaGastoId, tasa) {
   const cg = gastoCuenta_(cuentaGastoId);
   if (cg.naturaleza === 'PERSONAL' && !verPersonales_(ses)) throw new Error('No tienes permiso para registrar retiros de socios desde la caja.');
   const sede = txt_(c.SEDE), zona = zonaDeSede_(sede);
-  const m = montoMoneda_(mov.MONEDA, mov.MONTO, 0, 0);
+  const m = montoMoneda_(mov.MONEDA, mov.MONTO, num_(tasa) || 0, 0);
   const r = crearGasto_(ses, {
     zona: zona, cuenta: cg, reparto: [{ sede: sede, pct: 100 }], descripcion: txt_(mov.MOTIVO), beneficiario: '', documento: txt_(mov.DOCUMENTO),
     fecha: diaISO_(new Date()), moneda: m.moneda, montoMoneda: m.montoMoneda, tasa: m.tasa, montoUsd: m.montoUsd, origen: 'CAJA', cajaMovId: num_(mov.ID),

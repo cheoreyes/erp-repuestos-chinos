@@ -166,7 +166,7 @@ async function dialogoEgreso(e, post) {
         <label data-ver="GASTO" style="grid-column:1/-1">Cuenta de gasto<select name="cuentaGastoId"><option value="">— Selecciona —</option>
           ${Object.entries(NAT_TXT).map(([n, t]) => { const l = ctas.filter(c => c.naturaleza === n); return l.length ? `<optgroup label="Gasto ${esc(t.toLowerCase())}">${l.map(c => `<option value="${c.id}">${esc(c.nombre)}</option>`).join('')}</optgroup>` : ''; }).join('')}</select></label>
         <label data-ver="PROVEEDOR">Proveedor<select name="proveedor"><option value="">— Selecciona —</option>${op.proveedores.map(p => `<option>${esc(p)}</option>`).join('')}</select></label>
-        <label data-ver="PROVEEDOR" id="egTasaL">Tasa acordada (si es en Bs)<input name="tasa" type="number" min="0" step="0.0001" placeholder="${usd(op.tasa)} (BCV)"></label>
+        <label id="egTasaL">Tasa del pago (Bs por $)<input name="tasa" type="number" min="0" step="0.0001" placeholder="${usd(op.tasa)} (BCV)"></label>
         <label data-ver="CAJA_MAYOR" style="grid-column:1/-1">Caja mayor<select name="cuentaId"><option value="">— Selecciona —</option>${op.cajasMayor.map(k => `<option value="${k.id}" data-m="${k.moneda}">${esc(k.nombre)} (${k.moneda === 'USD' ? '$' : 'Bs'})</option>`).join('')}</select>
           ${op.cajasMayor.length ? '' : '<span class="det">No hay cuentas de efectivo de esta zona: créalas en Configuración → Bancos (tipo Efectivo).</span>'}</label>
         <label>Moneda<select name="moneda"><option value="USD">Dólares (hay ${dinero('USD', e.esperado.USD)})</option><option value="BS">Bolívares (hay ${dinero('BS', e.esperado.BS)})</option></select></label>
@@ -180,8 +180,9 @@ async function dialogoEgreso(e, post) {
   const ver = () => {
     $$('#fEgr [data-ver]').forEach(x => x.style.display = x.dataset.ver === destino ? '' : 'none');
     $$('#egDest button').forEach(b => b.classList.toggle('activo', b.dataset.d === destino));
-    $('#egTasaL').style.display = destino === 'PROVEEDOR' && f.moneda.value === 'BS' ? '' : 'none';
+    $('#egTasaL').style.display = (destino === 'PROVEEDOR' || destino === 'GASTO') && f.moneda.value === 'BS' ? '' : 'none';
   };
+  montoTriple({ form: f, monto: f.monto, tasa: f.tasa, esBs: () => (destino === 'PROVEEDOR' || destino === 'GASTO') && f.moneda.value === 'BS', tasaDef: () => op.tasa });
   $$('#egDest button').forEach(b => b.onclick = () => { destino = b.dataset.d; ver(); });
   f.moneda.onchange = () => { if (ult) f.monto.value = ult[f.moneda.value] || ''; ver(); };
   f.cuentaId.onchange = () => { const o = f.cuentaId.selectedOptions[0]; if (o && o.dataset.m) { f.moneda.value = o.dataset.m; f.moneda.onchange(); } };
@@ -519,7 +520,7 @@ function dialogoLiquidar(x) {
 const ultimoDiaMes = m => { const [a, b] = m.split('-').map(Number); return `${m}-${String(new Date(a, b, 0).getDate()).padStart(2, '0')}`; };
 async function bcConciliacion() {
   const hoy = hoyISO();
-  const f = S.fConc = S.fConc || { modo: 'MES', mes: hoy.slice(0, 7), desde: hoy.slice(0, 8) + '01', hasta: hoy, cuentaId: 0, q: '', ver: '' };
+  const f = S.fConc = S.fConc || { modo: 'RANGO', mes: hoy.slice(0, 7), desde: hoy.slice(0, 8) + '01', hasta: hoy, cuentaId: 0, q: '', ver: '' };
   let cs;
   try { cs = S.ctasConc || (S.ctasConc = await call('saldosBancos')); } catch (e) { return fallo(e); }
   if (S.vista !== 'bancos') return;
@@ -540,7 +541,7 @@ async function bcConciliacion() {
   $('#bcCont').innerHTML = `<div class="panel"><div class="fila-form">
       <label style="flex:2">Cuenta<select id="ccCta">${cs.map(c => `<option value="${c.id}" ${c.id === f.cuentaId ? 'selected' : ''}>${esc(c.nombre)} (${c.moneda === 'USD' ? '$' : 'Bs'})${c.zona ? ' · ' + esc(zonaTxt(c.zona)) : ''}</option>`).join('')}</select></label>
       <div class="segmento" id="ccModo">${[['MES', 'Mes'], ['RANGO', 'Rango de fechas']].map(x => `<button data-m="${x[0]}" class="${f.modo === x[0] ? 'activo' : ''}">${x[1]}</button>`).join('')}</div>
-      ${f.modo === 'MES' ? `<label>Mes<input type="month" id="ccMes" value="${esc(f.mes)}" max="${hoy.slice(0, 7)}"></label>`
+      ${f.modo === 'MES' ? `<label>Mes<input type="month" id="ccMes" value="${esc(f.mes)}" max="${hoy.slice(0, 7)}"><span class="det dias-mes">${rangoMesTxt(f.mes)}</span></label>`
         : `<label>Desde<input type="date" id="ccD" value="${esc(f.desde)}"></label><label>Hasta<input type="date" id="ccH" value="${esc(f.hasta)}" max="${hoy}"></label>`}
       <button class="btn" id="ccVer">Ver</button></div></div>
     <div class="kpis" style="margin-top:12px">

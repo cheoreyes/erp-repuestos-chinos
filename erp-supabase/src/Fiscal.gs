@@ -182,6 +182,7 @@ function fiscalLibro(token, rif, periodo, todos) {
     cerrado: periodoCerrado_(r.clave, periodo), filas: filas, totales: tot, control: control };
 }
 
+/** periodo: 'aaaa-mm' o (E18) {desde, hasta} en aaaa-mm-dd. */
 function fiscalMovimientos(token, rif, periodo, codigo) {
   const ses = sesion_(token);
   exigir_(ses, 'fiscal');
@@ -189,7 +190,10 @@ function fiscalMovimientos(token, rif, periodo, codigo) {
   const k = rifFiscal_(rif).clave;
   const cods = codigosFiscal_(k);
   return Repo.filas('FISCAL_MOV').filter(function (m) {
-    return normRif_(m.RIF) === k && txt_(m.PERIODO) === periodo && m.TIPO !== 'INICIAL' && (!codigo || txt_(m.CODIGO) === codigo);
+    const enPeriodo = periodo && typeof periodo === 'object'
+      ? (function (d) { return !!d && (!periodo.desde || d >= periodo.desde) && (!periodo.hasta || d <= periodo.hasta); })(diaISO_(m.FECHA))
+      : txt_(m.PERIODO) === periodo;
+    return normRif_(m.RIF) === k && enPeriodo && m.TIPO !== 'INICIAL' && (!codigo || txt_(m.CODIGO) === codigo);
   }).sort(function (a, b) { return num_(b.ID) - num_(a.ID); }).slice(0, 500).map(function (m) {
     const d = cods[txt_(m.CODIGO)];
     return { id: num_(m.ID), fecha: diaISO_(m.FECHA), codigo: txt_(m.CODIGO), descripcion: d ? txt_(d.DESCRIPCION) : '', tipo: txt_(m.TIPO), tipoTxt: TIPOS_FISCAL[m.TIPO] || m.TIPO,

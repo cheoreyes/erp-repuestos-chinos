@@ -9,7 +9,7 @@
  *  · Un abono se reparte entre los cargos abiertos del más antiguo al más nuevo (o como se indique a mano)
  *    y queda anotado en CXP_APLICA. Lo que sobra queda como saldo a favor y se aplica solo a los cargos nuevos.
  *  · Pago en bolívares: abona Bs ÷ tasa acordada con el proveedor. Se guarda la BCV del día y el
- *    diferencial cambiario = Bs ÷ BCV − abono (lo que se pagó de más o de menos frente a la BCV).
+ *    diferencial cambiario = Bs ÷ implícita del día − abono (E18; positivo = gasto, negativo = ahorro).
  */
 
 const TIPOS_CARGO = { FACTURA: 'Factura', NOTA: 'Nota de entrega', NOTA_DEBITO: 'Nota de débito', AJUSTE: 'Ajuste (cargo)', SALDO_INICIAL: 'Saldo inicial' };
@@ -289,7 +289,9 @@ function datosPago_(x, interno) {
       r.montoUsd = redondear_(r.montoMoneda / r.tasa);
     }
     r.pagoBcv = redondear_(r.montoMoneda / r.bcv);
-    r.diferencia = redondear_(r.pagoBcv - r.montoUsd);
+    // E18: el diferencial se mide contra la tasa implícita del día (sin implícita cargada, contra la BCV).
+    r.implicita = redondear_(implicitaDia_(x.fecha ? fechaDia_(x.fecha) : new Date()), 4);
+    r.diferencia = redondear_((r.implicita > 0 ? r.montoMoneda / r.implicita : r.pagoBcv) - r.montoUsd);
   } else {
     r.montoUsd = redondear_(num_(x.montoUsd) || num_(x.monto));
     r.montoMoneda = r.montoUsd;

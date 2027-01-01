@@ -434,6 +434,10 @@ function estadoFinanciero(token, f) {
     gastosFinancieros: m.FINANCIERO, utilidadNeta: redondear_(m.utilidad - m.OPERATIVO - m.perdidas - m.FINANCIERO),
     retirosSocios: m.PERSONAL, inversiones: m.INVERSION,
   };
+  // E18: diferencial cambiario de los egresos en Bs contra la tasa implícita del día (gasto si se pagó por encima, ingreso si por debajo).
+  const dif = diferencialEgresos_(R.desde, R.hasta, enSede, zonas);
+  resultados.diferencialGasto = dif.gasto; resultados.diferencialIngreso = dif.ingreso; resultados.diferencial = dif;
+  resultados.utilidadNeta = redondear_(resultados.utilidadNeta - dif.gasto + dif.ingreso);
   resultados.margenNeto = resultados.ventaNeta ? redondear_(resultados.utilidadNeta / resultados.ventaNeta * 100, 1) : 0;
   const flujo = {
     cobrado: m.cobrado, compras: m.compras, pagosProveedores: sumaZ(fz, 'pagosProveedores'), gastosPagados: sumaZ(fz, 'gastosPagados'),
@@ -593,6 +597,55 @@ function habilesDe_(p, sedes) {
 function mesNombre_(p) { return ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'][Number(p.slice(5, 7)) - 1] + ' ' + p.slice(0, 4); }
 
 /* ───────────── Diferencial cambiario (BCV contra implícita) ───────────── */
+
+/**
+ * E18: diferencial de los egresos pagados en bolívares contra la tasa implícita del día del pago.
+ * Por pago: Bs ÷ implícita − $ registrados (Bs ÷ tasa usada). Positivo = se pagó a una tasa mayor que la implícita: gasto por
+ * diferencial cambiario; negativo = a una tasa menor: ingreso (ahorro). Los egresos en $ (efectivo, Zelle, USDT, custodia) no tienen.
+ * Cuenta los pagos de gastos operativos y financieros (con su reparto entre tiendas), los pagos a proveedores (por zona) y el capital
+ * de los préstamos recibidos (los intereses ya van como gasto financiero). Se calcula de los pagos guardados: anular un pago lo quita.
+ */
+function diferencialEgreso_(bs, usd, impl) {
+  return bs > 0 && usd > 0 && impl > 0 ? bs / impl - usd : 0;
+}
+
+function diferencialEgresos_(desde, hasta, enSede, zonas) {
+  const T = historialTasas_();
+  const dentro = function (f) { const d = diaISO_(f); return !!d && d >= desde && d <= hasta; };
+  const enZona = function (z) { return zonas.indexOf(txt_(z)) >= 0; };
+  const r = { gastos: 0, proveedores: 0, prestamos: 0, gasto: 0, ingreso: 0, n: 0 };
+  const sumar = function (k, d) { if (!d) return; r[k] += d; if (d > 0) r.gasto += d; else r.ingreso -= d; r.n++; };
+  const parte = {};
+  Repo.filas('GASTOS').forEach(function (g) {
+    const nat = txt_(g.NATURALEZA) || 'OPERATIVO';
+    if (txt_(g.ESTADO) === 'ANULADO' || (nat !== 'OPERATIVO' && nat !== 'FINANCIERO')) return;
+    const p = leerReparto_(g.REPARTO).filter(function (x) { return enSede(x.sede); }).reduce(function (a, x) { return a + x.pct; }, 0) / 100;
+    if (p) parte[num_(g.ID)] = p;
+  });
+  Repo.filas('GASTOS_PAGOS').forEach(function (p) {
+    const k = parte[num_(p.GASTO_ID)];
+    if (!k || txt_(p.ESTADO) !== 'ACTIVO' || txt_(p.MONEDA) !== 'BS' || !dentro(p.FECHA)) return;
+    sumar('gastos', k * diferencialEgreso_(num_(p.MONTO_MONEDA), num_(p.MONTO_USD), T.en(p.FECHA).impl));
+  });
+  Repo.filas('CXP_ABONOS').forEach(function (a) {
+    if (txt_(a.TIPO) !== 'PAGO' || txt_(a.ESTADO) === 'ANULADO' || txt_(a.MONEDA) !== 'BS' || !enZona(a.ZONA) || !dentro(a.FECHA)) return;
+    sumar('proveedores', diferencialEgreso_(num_(a.MONTO_MONEDA), num_(a.MONTO_USD), T.en(a.FECHA).impl));
+  });
+  const prest = {};
+  Repo.filas('PRESTAMOS').forEach(function (p) { if (txt_(p.TIPO) === 'RECIBIDO' && enZona(p.ZONA)) prest[num_(p.ID)] = true; });
+  Repo.filas('PRESTAMOS_MOVS').forEach(function (m) {
+    if (!prest[num_(m.PRESTAMO_ID)] || txt_(m.TIPO) !== 'PAGO' || txt_(m.ESTADO) === 'ANULADO' || txt_(m.MONEDA) !== 'BS' || !dentro(m.FECHA)) return;
+    const usd = num_(m.MONTO_USD), cap = num_(m.CAPITAL_USD);
+    if (!(usd > 0) || !(cap > 0)) return;
+    sumar('prestamos', diferencialEgreso_(num_(m.MONTO_MONEDA) * cap / usd, cap, T.en(m.FECHA).impl));
+  });
+  ['gastos', 'proveedores', 'prestamos', 'gasto', 'ingreso'].forEach(function (k) { r[k] = redondear_(r[k]); });
+  r.neto = redondear_(r.gasto - r.ingreso);
+  return r;
+}
+
+/** Tasa implícita vigente en una fecha (la del día o la última cargada antes). */
+function implicitaDia_(fecha) { return historialTasas_().en(fecha || new Date()).impl || 0; }
 
 /** Tasas por día: {dia: {bcv, impl}} con la última carga de cada día y una función para buscar la vigente en una fecha. */
 function historialTasas_() {

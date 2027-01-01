@@ -165,7 +165,7 @@ async function dialogoAbono(pre, alTerminar) {
   const d = S.dcxp, x = Object.assign({ tipo: 'PAGO', proveedor: '', fecha: hoyISO() }, pre);
   const cuentas = d.cuentas.filter(c => !c.zona || c.zona === x.zona);
   const titulo = { PAGO: 'Registrar pago', NOTA_CREDITO: 'Nota de crédito del proveedor', DESCUENTO: 'Descuento del proveedor', AJUSTE: 'Ajuste a favor de la empresa' }[x.tipo];
-  abrirModal(`<h2>${titulo} · ${esc(zonaNombre(x.zona))}</h2><p class="sub">${x.tipo === 'PAGO' ? 'Si pagas en bolívares, el abono es Bs ÷ la tasa acordada con el proveedor; la diferencia con la BCV queda como diferencial cambiario.' : 'Rebaja la deuda con el proveedor y se reparte entre sus documentos abiertos.'}</p>
+  abrirModal(`<h2>${titulo} · ${esc(zonaNombre(x.zona))}</h2><p class="sub">${x.tipo === 'PAGO' ? 'Si pagas en bolívares, el abono es Bs ÷ la tasa acordada con el proveedor. Si esa tasa supera la implícita del día, la diferencia es gasto por diferencial cambiario; si es menor, es ahorro.' : 'Rebaja la deuda con el proveedor y se reparte entre sus documentos abiertos.'}</p>
     <form id="fAb" class="grid3" style="margin-top:12px">
       <label>Proveedor<select name="proveedor" required><option value="">— Selecciona —</option>${d.proveedores.map(p => `<option ${p.nombre === x.proveedor ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('')}</select></label>
       <label>Fecha<input name="fecha" type="date" value="${esc(x.fecha)}" max="${hoyISO()}"></label>
@@ -174,7 +174,6 @@ async function dialogoAbono(pre, alTerminar) {
       <label id="abMontoL">Monto $<input name="monto" type="number" min="0.01" step="0.01" required></label>
       <label class="soloBs oculto">Tasa acordada con el proveedor<input name="tasa" type="number" min="0" step="0.0001" placeholder="Ej. ${usd(d.implicita || d.tasa, 2)}"></label>
       <label class="soloBs oculto">BCV del día<input name="bcv" type="number" min="0" step="0.0001" value="${d.tasa || ''}"></label>
-      <label class="soloBs oculto">o escribe el monto en $<input id="abEq" type="number" min="0" step="0.01" title="Se convierte a Bs con la tasa acordada"></label>
       ${x.tipo === 'PAGO' ? '<label>Referencia<input name="referencia"></label>' : ''}
       <label style="grid-column:span ${x.tipo === 'PAGO' ? 2 : 3}">Observación${x.tipo === 'AJUSTE' ? ' (obligatoria)' : ''}<input name="observacion"></label>
       <div id="abPrev" style="grid-column:span 3"></div>
@@ -182,12 +181,9 @@ async function dialogoAbono(pre, alTerminar) {
         <button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn verde">Registrar</button></div></form>`, 980);
   const fm = $('#fAb');
   let prev = null, t;
-  // Pago en Bs: se puede escribir el monto en Bs o su equivalente en $ (a la tasa acordada).
-  const tasaEq = () => Number(fm.tasa.value) || Number(fm.bcv.value) || 0;
-  $('#abEq').addEventListener('input', () => { const q = Number($('#abEq').value) || 0; if (tasaEq()) { fm.monto.value = q ? (Math.round(q * tasaEq() * 100) / 100) : ''; refrescar(); } });
-  const syncEq = () => { const m = Number(fm.monto.value) || 0; $('#abEq').value = m && tasaEq() ? Math.round(m / tasaEq() * 100) / 100 : ''; };
-  fm.monto.addEventListener('input', syncEq); fm.tasa.addEventListener('input', syncEq);
+  // E18: pago en Bs: Monto Bs, Monto $ y tasa acordada enlazados (dos se escriben, el tercero se calcula) y el diferencial contra la implícita.
   const moneda = () => x.tipo === 'PAGO' && fm.cuentaId.selectedOptions[0] ? fm.cuentaId.selectedOptions[0].dataset.m || 'USD' : 'USD';
+  if (x.tipo === 'PAGO') montoTriple({ form: fm, monto: fm.monto, tasa: fm.tasa, esBs: () => moneda() === 'BS', tasaDef: () => Number(fm.bcv.value) || d.tasa });
   const datos = () => {
     const o = Object.fromEntries(new FormData(fm).entries());
     o.zona = x.zona; o.tipo = x.tipo;

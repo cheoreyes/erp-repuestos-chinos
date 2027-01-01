@@ -88,6 +88,7 @@ function dialogoGasto(pre, alTerminar) {
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Registrar gasto</button></div></form>`, 880);
   const f = $('#fGs');
   let pagado = true;
+  montoTriple({ form: f, monto: f.monto, tasa: f.tasa, esBs: () => f.moneda.value === 'BS', tasaDef: () => d.tasa });
   const pintarRep = () => { $('#gsRep').innerHTML = repartoHtml(f.zona.value); enlazarReparto($('#gsRep'), f.zona.value); };
   const eq = () => {
     $('#gsTasaL').classList.toggle('oculto', f.moneda.value !== 'BS');
@@ -168,6 +169,7 @@ function dialogoPagoGasto(g, alTerminar) {
   f.cuentaId.onchange = () => { if (mon() === 'BS') f.monto.value = (g.saldo * (Number(f.tasa.value) || 0)).toFixed(2); else f.monto.value = g.saldo; pint(); };
   f.monto.oninput = pint; f.tasa.oninput = pint;
   pint();
+  montoTriple({ form: f, monto: f.monto, tasa: f.tasa, esBs: () => mon() === 'BS', tasaDef: () => S.dg.tasa });
   f.onsubmit = async e => {
     e.preventDefault();
     try {
@@ -264,7 +266,7 @@ function gsListado(recargar) {
 
 async function gsPorPagar(recargar) {
   $('#gsCont').innerHTML = `<div class="panel fila-form"><p class="nota" style="flex:1;margin:0">Gastos registrados que aún no se pagan, del más vencido al más nuevo. Los gastos fijos del mes se crean aquí.</p>
-    <label>Mes<input type="month" id="ppM" value="${hoyISO().slice(0, 7)}"></label><button class="btn" id="ppGen">${ico('refrescar')} Generar gastos fijos del mes</button></div><div id="ppRes"></div>`;
+    <label>Mes<input type="month" id="ppM" value="${hoyISO().slice(0, 7)}"><span class="det dias-mes">${rangoMesTxt(hoyISO().slice(0, 7))}</span></label><button class="btn" id="ppGen">${ico('refrescar')} Generar gastos fijos del mes</button></div><div id="ppRes"></div>`;
   const cargar = async () => {
     let r;
     try { r = await conCarga(call('listarGastos', { zona: S.gsZona, estado: 'PENDIENTE' })); } catch (e) { return fallo(e); }
@@ -558,6 +560,7 @@ function dialogoPagoPrestamo(p, alTerminar) {
       <div id="ppPrev" class="nota" style="grid-column:span 3"></div>
       <div style="grid-column:span 3;display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn verde">Registrar ${rec ? 'pago' : 'cobro'}</button></div></form>`, 760);
   const f = $('#fPp');
+  montoTriple({ form: f, monto: f.monto, tasa: f.tasa, esBs: () => { const o = f.cuentaId.selectedOptions[0]; return !!(o && o.dataset.m === 'BS'); }, tasaDef: () => S.dg.tasa, diferencial: rec });
   const datos = () => ({ id: p.id, cuentaId: Number(f.cuentaId.value), fecha: f.fecha.value, monto: Number(f.monto.value), tasa: Number(f.tasa.value) || 0, referencia: f.referencia.value, interes: f.interes.value === '' ? '' : Number(f.interes.value) });
   let t = null;
   const prev = () => {

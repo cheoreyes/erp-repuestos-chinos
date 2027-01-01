@@ -213,7 +213,7 @@ async function vMes(v, periodo) {
   const cats = [...new Set(d.gastos.map(g => g.categoria))];
   const tot = d.tiendas.reduce((a, t) => ({ ventas: a.ventas + t.ventas, meta: a.meta + t.ventasMeta, proy: a.proy + t.proyeccion }), { ventas: 0, meta: 0, proy: 0 });
   v.innerHTML = `<div class="cabecera"><div><h2>Apertura y cierre de mes</h2><small>Días hábiles, metas de venta y utilidad por tienda y tope de gastos por categoría. El cierre guarda la foto del mes; no bloquea las operaciones.</small></div><div class="espacio"></div>
-      <label class="det">Mes <input type="month" id="mesP" value="${esc(periodo)}"></label>
+      <label class="det">Mes <input type="month" id="mesP" value="${esc(periodo)}"><span class="det dias-mes">${rangoMesTxt(periodo)}</span></label>
       <button class="btn" id="mesRes">${ico('libro')} Resumen del mes</button>
       ${ed ? `<button class="btn primario" id="mesCer">${ico('check')} ${d.cerrado ? 'Volver a cerrar' : 'Cerrar el mes'}</button>` : ''}</div>
     ${d.cerrado ? `<div class="panel" style="margin-bottom:12px"><span class="est PAGADA">Cerrado</span> por ${esc(d.cerrado.usuario)} el ${esc(d.cerrado.fecha)}. Lo que se registre después con fecha de este mes se puede seguir cargando; vuelve a cerrar para actualizar la foto.</div>` : ''}
@@ -299,7 +299,8 @@ function finEstado(r) {
       ${fila('Ventas netas (con IVA)', R.ventas, { p: false })}${fila('IVA de facturas', R.iva, { s: 1, neg: 1, p: false })}${fila('Venta sin IVA', R.ventaNeta, { g: 1 })}
       ${fila('Costo de lo vendido', R.costo, { s: 1, neg: 1 })}${fila('Utilidad bruta', R.utilidadBruta, { g: 1 })}
       ${fila('Gastos operativos', R.gastosOperativos, { s: 1, neg: 1 })}${fila('Pérdidas de mercancía', R.perdidas, { s: 1, neg: 1 })}${fila('Utilidad operativa', R.utilidadOperativa, { g: 1 })}
-      ${fila('Intereses y gastos financieros', R.gastosFinancieros, { s: 1, neg: 1 })}${fila('Utilidad neta', R.utilidadNeta, { g: 1 })}
+      ${fila('Intereses y gastos financieros', R.gastosFinancieros, { s: 1, neg: 1 })}
+      ${R.diferencialGasto ? fila('Diferencial cambiario: pagos en Bs por encima de la implícita', R.diferencialGasto, { s: 1, neg: 1 }) : ''}${R.diferencialIngreso ? fila('Diferencial cambiario: ahorro en pagos en Bs', R.diferencialIngreso, { s: 1 }) : ''}${fila('Utilidad neta', R.utilidadNeta, { g: 1 })}
       ${R.retirosSocios !== undefined ? fila('Retiros de socios y gastos personales', R.retirosSocios, { s: 1 }) : ''}${fila('Inversiones', R.inversiones, { s: 1 })}</tbody></table>
       <div class="det" style="margin-top:6px">Los retiros de socios y las inversiones no restan de la utilidad: salen del resultado, no del negocio.</div></div>
     <div class="panel"><h3>Posición a hoy</h3><table><tbody>
@@ -324,7 +325,7 @@ function finEstado(r) {
     <div class="panel tabla-cont"><h3>Por tienda</h3><table><thead><tr><th>Tienda</th><th class="num">Venta sin IVA</th><th class="num">Utilidad bruta</th><th class="num">Gastos</th><th class="num">Utilidad neta</th><th class="num">Inventario</th></tr></thead><tbody>
       ${r.porSede.map(s => `<tr><td>${esc(s.sede)}</td><td class="num">$ ${usd(s.ventaNeta)}</td><td class="num">$ ${usd(s.utilidadBruta)}<div class="det">${usd(s.margen, 1)} %</div></td><td class="num">$ ${usd(s.gastosOperativos + s.perdidas + s.financiero)}</td><td class="num">${signo(s.utilidadNeta)}</td><td class="num">$ ${usd(s.inventario)}</td></tr>`).join('')}</tbody></table></div></div>`;
   const csv = [['Concepto', 'Monto'], ['Ventas netas', numCsv(R.ventas)], ['IVA', numCsv(R.iva)], ['Venta sin IVA', numCsv(R.ventaNeta)], ['Costo', numCsv(R.costo)], ['Utilidad bruta', numCsv(R.utilidadBruta)],
-    ['Gastos operativos', numCsv(R.gastosOperativos)], ['Perdidas', numCsv(R.perdidas)], ['Utilidad operativa', numCsv(R.utilidadOperativa)], ['Gastos financieros', numCsv(R.gastosFinancieros)], ['Utilidad neta', numCsv(R.utilidadNeta)],
+    ['Gastos operativos', numCsv(R.gastosOperativos)], ['Perdidas', numCsv(R.perdidas)], ['Utilidad operativa', numCsv(R.utilidadOperativa)], ['Gastos financieros', numCsv(R.gastosFinancieros)], ['Diferencial cambiario (gasto)', numCsv(R.diferencialGasto || 0)], ['Diferencial cambiario (ingreso)', numCsv(R.diferencialIngreso || 0)], ['Utilidad neta', numCsv(R.utilidadNeta)],
     ['Inventario', numCsv(A.inventario)], ['Por cobrar clientes', numCsv(A.porCobrarClientes)], ['Prestamos dados', numCsv(A.prestamosDados)], ['Anticipos proveedores', numCsv(A.anticiposProveedores)],
     ['Proveedores por pagar', numCsv(P.proveedores)], ['Prestamos recibidos', numCsv(P.prestamosRecibidos)], ['Intereses por pagar', numCsv(P.interesesPorPagar)], ['Gastos por pagar', numCsv(P.gastosPorPagar)], ['Capital de trabajo', numCsv(r.posicion.capitalTrabajo)],
     ['Cobrado', numCsv(F.cobrado)], ['Pagos proveedores', numCsv(F.pagosProveedores)], ['Gastos pagados', numCsv(F.gastosPagados)], ['Flujo neto', numCsv(F.neto)]];

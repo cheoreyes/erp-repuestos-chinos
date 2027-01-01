@@ -50,7 +50,7 @@ async function vFiscal(v, tab) {
 async function fsLibro(cont, r, v) {
   const f = S.fFis = S.fFis || { q: '', todos: false };
   cont.innerHTML = `<div class="panel"><div class="fila-form">
-      <label>Mes<input type="month" id="flMes" value="${esc(S.fisMes)}" min="${esc(r.inicio)}"></label>
+      <label>Mes<input type="month" id="flMes" value="${esc(S.fisMes)}" min="${esc(r.inicio)}"><span class="det dias-mes">${rangoMesTxt(S.fisMes)}</span></label>
       <label style="flex:2">Buscar<input id="flQ" value="${esc(f.q)}" placeholder="Código o descripción"></label>
       <label style="flex-direction:row;align-items:center;gap:6px;align-self:end"><input type="checkbox" id="flTodos" ${f.todos ? 'checked' : ''}> Ver también los códigos sin movimiento</label>
       <button class="btn" id="flXl">${ico('libro')} Excel del libro</button><span id="flCierre"></span></div></div><div id="flCuerpo">${vacio('Cargando…', 'libro')}</div>`;
@@ -218,16 +218,17 @@ async function dialogoCompraFiscal(id, r, alTerminar) {
 /* ───────────── Movimientos ───────────── */
 async function fsMovs(cont, r, v) {
   const f = S.fFisMov = S.fFisMov || { codigo: '' };
+  if (!f.desde) { f.desde = S.fisMes + '-01'; f.hasta = ultimoDiaMes(S.fisMes); }
   cont.innerHTML = `<div class="panel"><div class="fila-form">
-      <label>Mes<input type="month" id="fmMes" value="${esc(S.fisMes)}" min="${esc(r.inicio)}"></label>
+      <label>Desde<input type="date" id="fmD" value="${esc(f.desde)}"></label><label>Hasta<input type="date" id="fmH" value="${esc(f.hasta)}"></label>
       <label>Código<input id="fmCod" class="mono" value="${esc(f.codigo)}" placeholder="Todos"></label>
       <button class="btn" id="fmOk">${ico('buscar')} Ver</button><div class="espacio"></div>
       <button class="btn primario" id="fmNuevo">${ico('mas')} Movimiento manual</button></div></div><div id="fmLista">${vacio('Cargando…', 'libro')}</div>`;
-  $('#fmOk').onclick = () => { S.fisMes = $('#fmMes').value || S.fisMes; f.codigo = $('#fmCod').value.trim().toUpperCase(); fsMovs(cont, r, v); };
+  $('#fmOk').onclick = () => { f.desde = $('#fmD').value || f.desde; f.hasta = $('#fmH').value || f.hasta; f.codigo = $('#fmCod').value.trim().toUpperCase(); fsMovs(cont, r, v); };
   $('#fmCod').onkeydown = e => { if (e.key === 'Enter') $('#fmOk').click(); };
   $('#fmNuevo').onclick = () => dialogoMovFiscal(r, () => fsMovs(cont, r, v));
   let l;
-  try { l = await call('fiscalMovimientos', r.clave, S.fisMes, f.codigo); } catch (e) { return fallo(e); }
+  try { l = await call('fiscalMovimientos', r.clave, { desde: f.desde, hasta: f.hasta }, f.codigo); } catch (e) { return fallo(e); }
   if (S.vista !== 'fiscal') return;
   $('#fmLista').innerHTML = !l.length ? vacio(`Sin movimientos en ${mesFis(S.fisMes)}${f.codigo ? ' para ' + esc(f.codigo) : ''}.`, 'libro') : `
     <div class="panel tabla-cont"><table><thead><tr><th>Fecha</th><th>Tipo</th><th>Código</th><th>Descripción</th><th class="num">Cant.</th><th class="num">Costo Bs</th><th>Documento · motivo</th><th>Usuario</th><th></th></tr></thead><tbody>
@@ -286,7 +287,7 @@ function fsImportar(cont, r, v) {
       <div class="kpis" style="margin:10px 0"><div class="kpi mini"><div class="t">Códigos</div><b>${und(datos.filas.length)}</b><div class="var">${und(conEx.length)} con existencia</div></div>
         <div class="kpi mini"><div class="t">Existencia final</div><b>${und(conEx.reduce((s, x) => s + x.unidades, 0))} und</b><div class="var">Bs ${usd(datos.filas.reduce((s, x) => s + x.bs, 0))}</div></div>
         ${datos.total ? `<div class="kpi mini ${Math.abs(datos.total.bs - datos.filas.reduce((s, x) => s + x.bs, 0)) > 1 ? 'ambar' : 'verde'}"><div class="t">TOTAL GENERAL del archivo</div><b>${und(datos.total.unidades)} und</b><div class="var">Bs ${usd(datos.total.bs)}</div></div>` : ''}</div>
-      <div class="fila-form"><label>Mes del libro<input type="month" id="fiMes" value="${esc(datos.mes)}"></label>
+      <div class="fila-form"><label>Mes del libro<input type="month" id="fiMes" value="${esc(datos.mes)}"><span class="det dias-mes">${rangoMesTxt(datos.mes)}</span></label>
         <div class="det" style="align-self:end" id="fiArr"></div><div class="espacio"></div>
         <button class="btn primario" id="fiOk" ${rifOk ? '' : 'disabled'}>${ico('check')} Importar</button></div>`;
     const arr = () => { const m = $('#fiMes').value; $('#fiArr').innerHTML = m ? `Arranque del libro: <b>${mesFis(mesFisSig(m))}</b>` : 'Indica el mes del libro'; };
